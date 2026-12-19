@@ -261,9 +261,11 @@ addEventListener('keydown', e => {
 // 道具を変えたら選んだ文字は外す。右の欄の名前・説明
 const st1 = window.setTool;
 window.setTool = function(t){ if (t !== 'tsel') selClear(); const r = st1.apply(this, arguments); if (t === 'tsel' || TM[t]) preload(); return r; };
+const PS_T = new Set(['psperim', 'psline', 'psgon']);
 const NAMES = {tsel:'文字の選択', tmhl:'文字の強調', tmul:'文字の下線', tmso:'文字の取消線', tmrp:'文字の置換', tmark:'文字の注釈'};
 const HINT = {tsel:'PDF の文字をドラッグで選びます。選んだ後に出る小さな欄から、コピー・強調・下線・取消線。Ctrl+C でもコピーできます。',
   tmhl:'PDF の文字をなぞると、その文字に強調（マーカー）が付きます。', tmul:'PDF の文字をなぞると下線が付きます。', tmso:'PDF の文字をなぞると取消線が付きます。', tmrp:'PDF の文字をなぞり、置き換える文字を入れると、取消線とその上に新しい文字が付きます（Acrobat の「テキストを置換」に相当。元の文字は消しません）。'};
+const KN = {tmark:{hl:'文字の強調', ul:'文字の下線', so:'文字の取消線', rp:'文字の置換'}, pshape:{perim:'周長', pline:'折れ線', pgon:'多角形'}};
 const rp0 = window.renderProps;
 window.renderProps = function(){
   const r = rp0.apply(this, arguments);
@@ -271,8 +273,10 @@ window.renderProps = function(){
   let a = null; if (S.sel){ const p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
   const kind = a ? a.type : S.tool;
   if (!NAMES[kind]) return r;
-  const h3 = box.querySelector('h3'); if (h3) h3.textContent = (a ? '選択中：' : 'ツール：') + (a ? ({hl:'文字の強調', ul:'文字の下線', so:'文字の取消線', rp:'文字の置換'})[a.kind] : NAMES[kind]);
+  const h3 = box.querySelector('h3'); if (h3) h3.textContent = (a ? '選択中：' : 'ツール：') + (a ? (KN[a.type]?.[a.kind] || NAMES[a.type]) : NAMES[kind]);
   const hint = box.querySelector('.hint'); if (hint && HINT[kind] && !a){ if (hint.firstChild?.nodeType === 3) hint.firstChild.textContent = HINT[kind]; else hint.prepend(HINT[kind]); }
+  if (a && a.type === 'pshape' && a.kind === 'perim'){ const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<label>測った値</label><b></b>'; d.lastChild.textContent = (a.label || '') + `（1/${+(+a.ratio).toFixed(3)}）`; h3?.after(d); }
+  if (!a && PS_T.has(kind)) box.querySelectorAll('[data-k]').forEach(i => i.addEventListener('change', () => psSave()));
   if (a && a.text){ const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<label>文字</label><span></span>'; d.lastChild.textContent = a.text.length > 80 ? a.text.slice(0, 80) + '…' : a.text; h3?.after(d); }
   if (a && a.kind === 'rp'){   // 置き換える文字を直す
     const d = document.createElement('div'); d.className = 'row'; d.style.display = 'block';
@@ -359,6 +363,105 @@ HINT.crop = '残す範囲をドラッグで囲み、「このページを切り�
 { const st2 = window.setTool; window.setTool = function(t){ if (t !== 'crop') cropClear(); return st2.apply(this, arguments); }; }
 st.textContent += '.pcx-crop{position:absolute;z-index:6;pointer-events:none;outline:1.5px dashed #2B5D9B;background:rgba(43,93,155,.08)}' +
   '#viewer.tool-crop .page{cursor:crosshair}';
+
+// ==================================================================
+// 周長・折れ線・多角形：クリックで頂点、ダブルクリックか Enter で確定、Esc でやめる、Backspace で 1 点戻す、Shift で 45° 刻み
+// ・書き込みは {type:'pshape', pc:1, kind:'perim'|'pline'|'pgon', points, color, width, fill, size, ratio}
+// ・周長はページの縮尺（距離・面積と同じ）で長さを出す。注釈として保存すると Polygon／PolyLine 注釈（subject vgn:pshape:種類）
+// ==================================================================
+const PS = {tsk:{psperim:'perim', psline:'pline', psgon:'pgon'}, pid:null, pts:[], hover:null, el:null, pel:null};
+const psLen = (pts, close) => { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); if (close && pts.length > 2) L += Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]); return L; };
+function psLabel(a){
+  const n = a.points.length, cx = a.points.reduce((s, q) => s + q[0], 0) / n, cy = a.points.reduce((s, q) => s + q[1], 0) / n;
+  return {text:'周長 ' + fmtLen(psLen(a.points, true), a.ratio || S.scale.ratio), x:cx, y:cy + (a.size || 9) * .35};
+}
+PCX.kind('pshape', {
+  prims(a){
+    const close = a.kind !== 'pline';
+    const P = [{k:'poly', pts:a.points.map(q => [q[0], q[1]]), close, color:a.color, width:a.width || 1, fill:a.kind === 'pgon' && a.fill ? a.fill : null}];
+    let x0 = Math.min(...a.points.map(q => q[0])), y0 = Math.min(...a.points.map(q => q[1])), x1 = Math.max(...a.points.map(q => q[0])), y1 = Math.max(...a.points.map(q => q[1]));
+    if (a.kind === 'perim'){
+      const lb = psLabel(a), size = a.size || 9; a.label = lb.text;
+      P.push({k:'text', x:lb.x, y:lb.y, text:lb.text, size, color:a.color, font:'gothic', anchor:'middle'});
+      const tw = measureText(lb.text, 'gothic', size).w;
+      x0 = Math.min(x0, lb.x - tw / 2); x1 = Math.max(x1, lb.x + tw / 2); y0 = Math.min(y0, lb.y - size); y1 = Math.max(y1, lb.y + size * .3);
+    }
+    const pad = (a.width || 1) + 2;
+    a.x = x0 - pad; a.y = y0 - pad; a.w = x1 - x0 + pad * 2; a.h = y1 - y0 + pad * 2;
+    return P;
+  },
+  move(a, dx, dy){ a.points = a.points.map(([x, y]) => [x + dx, y + dy]); },
+});
+S.styles.psperim = {color:'#e00000', width:1, size:9};
+S.styles.psline = {color:'#e00000', width:1.5};
+S.styles.psgon = {color:'#e00000', width:1.5, fill:''};
+try { const sv = JSON.parse(localStorage.getItem('pcx.ps') || '{}'); for (const k in PS.tsk) if (sv[k]) Object.assign(S.styles[k], sv[k]); } catch(e){}
+const psSave = () => { try { localStorage.setItem('pcx.ps', JSON.stringify({psperim:S.styles.psperim, psline:S.styles.psline, psgon:S.styles.psgon})); } catch(e){} };
+function psSnap(ev, x, y){
+  const last = PS.pts.at(-1);
+  if (!last || !(ev.shiftKey || (S.angleLock && !ev.altKey))) return [x, y];
+  return lockAng(last[0], last[1], x, y);
+}
+function psDraw(){
+  if (!PS.pel) return;
+  if (!PS.el || PS.el.parentNode !== PS.pel){ PS.el?.remove(); PS.el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); PS.el.setAttribute('class', 'pcx-ps'); PS.pel.appendChild(PS.el); }
+  const W = PS.pel.clientWidth / S.zoom, H = PS.pel.clientHeight / S.zoom, st = S.styles[S.tool] || {};
+  PS.el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const pts = PS.hover ? [...PS.pts, PS.hover] : PS.pts;
+  const close = PS.tsk[S.tool] !== 'pline' && pts.length > 2;
+  let lab = '';
+  if (PS.tsk[S.tool] === 'perim' && pts.length > 1){ const p = pageById(PS.pid); lab = `<text x="${pts.at(-1)[0] + 8}" y="${pts.at(-1)[1] - 8}" font-size="${11 / S.zoom * 1.2}" fill="${st.color}">${'周長 ' + fmtLen(psLen(pts, true), pageRatio(p))}</text>`; }
+  PS.el.innerHTML = `<polyline points="${ptsAttr(close ? [...pts, pts[0]] : pts)}" fill="none" stroke="${st.color}" stroke-width="${st.width || 1}" stroke-dasharray="${4 / S.zoom} ${3 / S.zoom}"/>` +
+    PS.pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="${2.5 / S.zoom}" fill="${st.color}"/>`).join('') + lab;
+}
+function psClear(){ PS.el?.remove(); Object.assign(PS, {pid:null, pts:[], hover:null, el:null, pel:null}); }
+function psFinish(){
+  const p = pageById(PS.pid), kind = PS.tsk[S.tool];
+  // ダブルクリックで同じ所に 2 点入ったら 1 つにする
+  const pts = PS.pts.filter((q, i, A) => i === 0 || Math.hypot(q[0] - A[i - 1][0], q[1] - A[i - 1][1]) > .5);
+  const need = kind === 'pline' ? 2 : 3;
+  if (!p || pts.length < need){ if (PS.pts.length) toast(kind === 'pline' ? '折れ線は 2 点以上クリックしてください' : '3 点以上クリックしてください'); psClear(); return; }
+  const st = S.styles[S.tool];
+  const a = {id:nid(), type:'pshape', pc:1, kind, points:pts.map(q => [+q[0].toFixed(2), +q[1].toFixed(2)]), color:st.color, width:st.width};
+  if (kind === 'perim'){ a.size = st.size || 9; a.ratio = pageRatio(p); ensureScale(p); }
+  if (kind === 'pgon' && st.fill) a.fill = st.fill;
+  PCX.fresh(a);
+  pushUndo(); p.anns.push(a); S.sel = {pid:p.id, aid:a.id};
+  psClear();
+  renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
+}
+function psDown(e, p, pel){
+  if (PS.pid && PS.pid !== p.id) psClear();
+  if (!PS.pid){ PS.pid = p.id; PS.pel = pel; }
+  const [x, y] = psSnap(e, ...ptFromEvent(e, pel));
+  PS.pts.push([x, y]); PS.hover = null; psDraw();
+}
+addEventListener('pointermove', e => {
+  if (!PS.pid || !PS.tsk[S.tool] || !PS.pel) return;
+  PS.hover = psSnap(e, ...ptFromEvent(e, PS.pel)); psDraw();
+}, {passive:true});
+addEventListener('dblclick', e => { if (PS.pid && PS.tsk[S.tool]){ e.preventDefault(); e.stopPropagation(); psFinish(); } }, true);
+addEventListener('keydown', e => {
+  if (!PS.pid || !PS.tsk[S.tool]) return;
+  if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); psFinish(); }
+  else if (e.key === 'Escape'){ e.stopPropagation(); psClear(); }
+  else if (e.key === 'Backspace'){ e.preventDefault(); e.stopPropagation(); PS.pts.pop(); if (!PS.pts.length) psClear(); else psDraw(); }
+}, true);
+{ const st3 = window.setTool; window.setTool = function(t){ if (PS.pid && t !== S.tool) psClear(); return st3.apply(this, arguments); }; }
+// 縮尺を直したら周長も直す（距離・面積と同じ）
+{ const spr = window.setPageRatio; window.setPageRatio = function(p, v){ p.anns.forEach(a => { if (a.type === 'pshape' && a.kind === 'perim') a.ratio = v; }); return spr.apply(this, arguments); }; }
+const PSI = {
+  psperim:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18 7 6l10-2 3 10-8 6z"/><path d="M9 13h6" stroke-dasharray="2 2"/></svg>',
+  psline:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18l5-9 5 6 4-9 4 4"/></svg>',
+  psgon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 6-3 11H7L4 9z"/></svg>',
+};
+PCX.tool({k:'psperim', name:'周長', icon:PSI.psperim, title:'周長を測る：クリックで頂点、ダブルクリックか Enter で確定（縮尺は距離・面積と同じ）', down:psDown});
+PCX.tool({k:'psline', name:'折れ線', icon:PSI.psline, title:'折れ線：クリックで頂点、ダブルクリックか Enter で確定', down:psDown});
+PCX.tool({k:'psgon', name:'多角形', icon:PSI.psgon, title:'多角形：クリックで頂点、ダブルクリックか Enter で確定', down:psDown});
+Object.assign(NAMES, {psperim:'周長', psline:'折れ線', psgon:'多角形', pshape:'図形'});
+const PSH = 'クリックで頂点を置き、ダブルクリックか Enter で確定します。Backspace で 1 点戻す、Esc でやめる、Shift で 45° 刻み。';
+Object.assign(HINT, {psperim:'周長を測ります。' + PSH + '縮尺は距離・面積と同じ（距離・面積の道具の右の欄で直せます）。', psline:'折れ線を描きます。' + PSH, psgon:'多角形を描きます。' + PSH + '塗りは右の欄で。'});
+st.textContent += '.pcx-ps{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible}#viewer.tool-psperim .page,#viewer.tool-psline .page,#viewer.tool-psgon .page{cursor:crosshair}';
 
 buildGroup();
 document.body.classList.add('vg-pc');

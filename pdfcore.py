@@ -176,7 +176,8 @@ def _da(doc, xref):
 
 IMPORT_TYPES = {pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE,
                 pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT,
-                pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT}
+                pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT,
+                pymupdf.PDF_ANNOT_POLYGON, pymupdf.PDF_ANNOT_POLY_LINE}
 
 
 def _pen_info(doc, xref, subj):
@@ -211,6 +212,32 @@ def import_annots(page):
             bw = 1.0
         r = a.rect * m
         o = None
+        if t == pymupdf.PDF_ANNOT_FREE_TEXT and (a.info or {}).get("subject", "") == "vgn:pshape:label":
+            done.append(a)   # 周長の値の文字：周長の書き込みが描くので捨てる
+            continue
+        if t in (pymupdf.PDF_ANNOT_POLYGON, pymupdf.PDF_ANNOT_POLY_LINE):
+            # 周長・折れ線・多角形（PC の pc.js で編集、iPad では表示だけ）
+            pts = [[round(q.x, 2), round(q.y, 2)] for q in (pymupdf.Point(p) * m for p in (a.vertices or []))]
+            subj = (a.info or {}).get("subject", "")
+            kind = subj.split(":")[2] if subj.startswith("vgn:pshape:") else ("pline" if t == pymupdf.PDF_ANNOT_POLY_LINE else "pgon")
+            if len(pts) >= 2:
+                o = {"type": "pshape", "pc": 1, "kind": kind, "points": pts, "color": stroke or "#e00000", "width": bw}
+                if fill and kind == "pgon":
+                    o["fill"] = fill
+                if kind == "perim":
+                    o["label"] = (a.info or {}).get("content", "")
+                    o["size"] = 9
+                    try:
+                        o["ratio"] = float(subj.split(":")[3])
+                    except (IndexError, ValueError):
+                        pass
+                o["prims"] = pshape_prims(o)
+                xs = [q[0] for q in pts]
+                ys = [q[1] for q in pts]
+                o.update(x=min(xs) - bw - 2, y=min(ys) - bw - 2, w=max(xs) - min(xs) + 2 * bw + 4, h=max(ys) - min(ys) + 2 * bw + 4)
+                out.append(o)
+            done.append(a)
+            continue
         if t == pymupdf.PDF_ANNOT_FREE_TEXT:
             size, col = _da(page.parent, a.xref)
             fill = fill or stroke   # FreeText は /C が背景色
@@ -431,6 +458,19 @@ def tmark_prims(o):
     return out
 
 
+def pshape_prims(o):
+    """周長・折れ線・多角形の見た目（pc.js の KINDS.pshape.prims と同じ。周長の値は保存した文字をそのまま）。"""
+    pts = o["points"]
+    out = [{"k": "poly", "pts": pts, "close": o["kind"] != "pline", "color": o.get("color"), "width": o.get("width", 1),
+            "fill": o.get("fill") if o["kind"] == "pgon" else None}]
+    if o["kind"] == "perim" and o.get("label"):
+        n = len(pts)
+        size = o.get("size", 9)
+        out.append({"k": "text", "x": sum(q[0] for q in pts) / n, "y": sum(q[1] for q in pts) / n + size * 0.35,
+                    "text": o["label"], "size": size, "color": o.get("color"), "font": "gothic", "anchor": "middle"})
+    return out
+
+
 def draw_text(page, ann, derot):
     size = float(ann.get("size", 12))
     color = hex2rgb(ann.get("color"))
@@ -614,7 +654,7 @@ def dash_ints(a):
 
 
 # 「注釈として保存」で PDF 注釈にする種類（Acrobat・PDF-XChange で後から移動・修正・削除できる）
-NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight", "tmark"}
+NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight", "tmark", "pshape"}
 
 
 def add_native(page, a, derot):
@@ -660,6 +700,26 @@ def add_native(page, a, derot):
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_highlight_annot(r)
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0)))
+    elif t == "pshape":   # 周長・折れ線・多角形（PC、pc.js）：Polygon／PolyLine 注釈。周長は内容に測った値
+        pts = [pymupdf.Point(x, y) * derot for x, y in a["points"]]
+        kind = a.get("kind", "pgon")
+        an = page.add_polyline_annot(pts) if kind == "pline" else page.add_polygon_annot(pts)
+        an.set_colors(stroke=col, fill=hex2rgb(a["fill"]) if kind == "pgon" and a.get("fill") else None)
+        an.set_border(width=w)
+        sub = "vgn:pshape:" + kind + (":%g" % float(a["ratio"]) if kind == "perim" and a.get("ratio") else "")   # 周長は縮尺も残す
+        an.set_info(title="PDF編集ソフト", subject=sub, content=str(a.get("label", "")) if kind == "perim" else "")
+        if kind == "perim" and a.get("label"):   # 測った値は注釈の外観に入らないので、文字の注釈を添える
+            size = float(a.get("size", 9))
+            n = len(a["points"])
+            cx = sum(q[0] for q in a["points"]) / n
+            cy = sum(q[1] for q in a["points"]) / n
+            tw = text_width(a["label"], "gothic", size)
+            r = pymupdf.Rect(cx - tw / 2 - 2, cy - size * 0.75, cx + tw / 2 + 4, cy + size * 0.6) * derot
+            ft = page.add_freetext_annot(r, a["label"], fontsize=size, fontname="japan", text_color=col, rotate=page.rotation)
+            ft.set_info(title="PDF編集ソフト", subject="vgn:pshape:label")
+            ft.update()
+        an.update()
+        return an
     elif t == "tmark":   # 文字の強調・下線・取消線（PC、pc.js）：行ごとの四角を QuadPoints に
         rs = [pymupdf.Rect(x, y, x + w, y + h) * derot for x, y, w, h in a["q"]]
         kind = a.get("kind", "hl")
