@@ -614,6 +614,71 @@ HINT.pcredact = '範囲をドラッグで囲むと黒く塗ります。保存す
   };
 }
 
+// ==================================================================
+// リンク（優先 B）：囲んだ枠に URL かページへのリンクを付ける。保存した PDF ではリンクの注釈（枠の線は描かない）
+// ・書き込みは {type:'plink', pc:1, x,y,w,h, uri | tpid（行き先のページ id）, tpi（書き出す PDF の中のページ番号）}
+// ・画面では薄い青の枠。右の欄でリンク先を直す・開く。iPad では表示だけ
+// ==================================================================
+PCX.kind('plink', {
+  prims(a){ return [{k:'rect', x:a.x, y:a.y, w:a.w, h:a.h, fill:'#2B5D9B', opacity:.08}, {k:'rect', x:a.x, y:a.y, w:a.w, h:a.h, color:'#2B5D9B', width:.75}]; },
+});
+function linkTarget(v){
+  v = String(v || '').trim(); if (!v) return null;
+  if (/^\d+$/.test(v)){ const p = S.pages[+v - 1]; if (!p) { toast(`${v} ページはありません（全 ${S.pages.length} ページ）`); return null; } return {tpid:p.id, tpi:+v - 1}; }
+  if (/^(https?:\/\/|mailto:)/i.test(v)) return {uri:v};
+  if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(v)) return {uri:'https://' + v};
+  toast('URL（https://…）かページ番号を入れてください'); return null;
+}
+const linkText = a => a.uri ? a.uri : a.tpid ? `${S.pages.findIndex(p => p.id === a.tpid) + 1} ページ` : '';
+function linkDown(e, p, pel){
+  const [x0, y0] = ptFromEvent(e, pel), [W, H] = vis(p), cl = (v, m) => Math.max(0, Math.min(m, v));
+  const g = document.createElement('div'); g.className = 'pcx-crop'; pel.appendChild(g);
+  let r = null;
+  const mv = ev => {
+    const [x, y] = ptFromEvent(ev, pel);
+    r = [cl(Math.min(x, x0), W), cl(Math.min(y, y0), H), cl(Math.max(x, x0), W), cl(Math.max(y, y0), H)];
+    const PW = pel.clientWidth / S.zoom, PH = pel.clientHeight / S.zoom;
+    Object.assign(g.style, {left:r[0] / PW * 100 + '%', top:r[1] / PH * 100 + '%', width:(r[2] - r[0]) / PW * 100 + '%', height:(r[3] - r[1]) / PH * 100 + '%'});
+  };
+  const up = () => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    if (!r || r[2] - r[0] < 4 || r[3] - r[1] < 4){ g.remove(); return; }
+    const t = linkTarget(prompt('リンク先：URL（https://…）か、このファイルのページ番号（例 5）', ''));
+    g.remove();
+    if (!t) return;
+    const a = {id:nid(), type:'plink', pc:1, x:+r[0].toFixed(2), y:+r[1].toFixed(2), w:+(r[2] - r[0]).toFixed(2), h:+(r[3] - r[1]).toFixed(2), ...t};
+    PCX.fresh(a); pushUndo(); p.anns.push(a); S.sel = {pid:p.id, aid:a.id}; S.dirty = true;
+    renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+PCX.tool({k:'plink', name:'リンク', title:'リンク：範囲を囲んで、URL かこのファイルのページ番号を入れる（保存した PDF でクリックできる）',
+  icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>', down:linkDown});
+NAMES.plink = 'リンク';
+HINT.plink = '範囲をドラッグで囲み、URL（https://…）かこのファイルのページ番号を入れます。保存した PDF ではその範囲をクリックすると開きます（枠の線は保存しません）。ページを並べ替えても行き先のページについていきます。';
+// 書き出すときに、行き先のページを書き出す PDF の中の番号にする（一部のページだけ書き出すときも）
+{ const es0 = window.exportSpec;
+  window.exportSpec = async function(pages){
+    const spec = await es0.apply(this, arguments);
+    spec.pages.forEach(pg => (pg.annotations || []).forEach(a => { if (a.type === 'plink' && a.tpid) a.tpi = pages.findIndex(p => p.id === a.tpid); }));
+    return spec;
+  }; }
+// 右の欄：リンク先を直す・開く
+{ const rp1 = window.renderProps;
+  window.renderProps = function(){
+    const r = rp1.apply(this, arguments);
+    const box = $('#props'); let a = null, p = null;
+    if (S.sel){ p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
+    if (!box || !a || a.type !== 'plink') return r;
+    const d = document.createElement('div'); d.className = 'row'; d.style.display = 'block';
+    d.innerHTML = '<label style="display:block;margin-bottom:4px">リンク先（URL かページ番号）</label><input type="text" style="width:100%;box-sizing:border-box"><div style="margin-top:6px"><button type="button" class="tb">開く</button></div>';
+    const inp = d.querySelector('input'); inp.value = a.uri || (a.tpid ? String(S.pages.findIndex(q => q.id === a.tpid) + 1) : '');
+    inp.addEventListener('change', () => { const t = linkTarget(inp.value); if (!t) return; pushUndo(); delete a.uri; delete a.tpid; delete a.tpi; Object.assign(a, t); renderLayer(p); renderProps(); });
+    d.querySelector('button').onclick = () => { if (a.uri) window.open(a.uri, '_blank', 'noopener'); else if (a.tpid && pageById(a.tpid)) scrollToPage(a.tpid); };
+    box.querySelector('h3')?.after(d);
+    return r;
+  }; }
+
 buildGroup();
 armDown();
 document.body.classList.add('vg-pc');

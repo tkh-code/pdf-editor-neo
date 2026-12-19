@@ -79,6 +79,9 @@ def _short(x, n=300):
 
 
 async def goto_app(pg, q=''):
+    extra = os.environ.get('NB_QUERY', '')   # 例 NB_QUERY=pc=0：pc.js あり・なしの見比べ
+    if extra:
+        q = (q + '&' if q else '?') + extra
     await pg.goto(URL + 'index.html' + q)
     await pg.wait_for_function("typeof S!=='undefined' && typeof exportPDF==='function' && typeof setZoom==='function'", timeout=60000)
     await pg.wait_for_timeout(1500)

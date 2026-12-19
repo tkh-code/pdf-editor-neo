@@ -890,6 +890,7 @@ def group_flat(anns):
 
 def apply_annotations(page, anns, native=False):
     derot = page.derotation_matrix
+    anns = [a for a in anns if a.get("type") != "plink"]   # リンク（PC）は全ページを入れた後に add_links で付ける
     anns = group_flat(anns)
     if native:
         for a in anns:
@@ -1088,6 +1089,7 @@ def build_pdf(spec, path=None):
     for k, pg in enumerate(pages):
         if pg.get("ocr"):
             draw_ocr(out[k], pg["ocr"])
+    add_links(out, pages)
     if opts.get("paper") in PAPER:
         out = fit_paper(out, opts["paper"])
         RUN["tag"] = uuid.uuid4().hex[:6]  # 縮小前に埋め込んだフォントと名前を分ける
@@ -1129,6 +1131,22 @@ def build_pdf(spec, path=None):
         out.close()
         return path
     return out.tobytes(**kw)
+
+
+def add_links(out, pages):
+    """リンク（PC の pc.js）：枠に URL かページ（tpi：書き出す PDF の中のページ番号、0 始まり）へのリンクを付ける。
+    リンクは PDF の注釈なので、平らに保存・注釈として保存のどちらでも付ける（枠の線は描かない）。"""
+    for k, pg in enumerate(pages):
+        for a in pg.get("annotations") or []:
+            if a.get("type") != "plink":
+                continue
+            page = out[k]
+            r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * page.derotation_matrix
+            r.normalize()
+            if a.get("uri"):
+                page.insert_link({"kind": pymupdf.LINK_URI, "from": r, "uri": str(a["uri"])})
+            elif a.get("tpi") is not None and 0 <= int(a["tpi"]) < len(out):
+                page.insert_link({"kind": pymupdf.LINK_GOTO, "from": r, "page": int(a["tpi"]), "to": pymupdf.Point(0, 0), "zoom": 0})
 
 
 def add_image(data):
