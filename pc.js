@@ -679,6 +679,53 @@ HINT.plink = '範囲をドラッグで囲み、URL（https://…）かこのフ�
     return r;
   }; }
 
+// ==================================================================
+// しおりの編集（優先 B）：本体のしおり（追加・名前・段・外す）に、PC では「見ているページへ移す」「上へ・下へ」と、
+// 文字の選択の欄の「しおり」（選んだ文字の名前で、そのページに付ける）を足す
+// ==================================================================
+{ const rt0 = window.renderToc;
+  window.renderToc = function(){
+    const r = rt0.apply(this, arguments);
+    const act = document.querySelector('#tocList .toc-act'); if (!act || !tocSel) return r;
+    const p = pageById(tocSel[0]), list = p ? tocOf(p) : [];
+    const mk = (k, t, title, dis) => { const b = document.createElement('button'); b.className = 'tb'; b.dataset.pta = k; b.textContent = t; b.title = title; b.disabled = !!dis; return b; };
+    act.append(mk('move', '見ているページへ', 'このしおりの行き先を、いま見ているページに移す', !p),
+      mk('prev', '↑', '同じページの中で 1 つ前へ', tocSel[1] <= 0), mk('next', '↓', '同じページの中で 1 つ後へ', tocSel[1] >= list.length - 1));
+    act.querySelectorAll('[data-pta]').forEach(b => b.onclick = ev => { ev.stopPropagation(); tocMore(b.dataset.pta); });
+    return r;
+  }; }
+function tocMore(k){
+  const p = pageById(tocSel && tocSel[0]); if (!p) return;
+  const list = tocOf(p).map(e => ({...e})), i = tocSel[1], e = list[i]; if (!e) return;
+  if (k === 'move'){
+    const q = pageById(S.cur); if (!q || q === p) return;
+    pushUndo(); list.splice(i, 1); setToc(p, list);
+    const ql = tocOf(q).map(x => ({...x})); ql.push(e); setToc(q, ql); tocSel = [q.id, ql.length - 1];
+    toast(`しおり「${e.t}」の行き先を ${S.pages.indexOf(q) + 1} ページに移しました`);
+  } else {
+    const j = k === 'prev' ? i - 1 : i + 1; if (j < 0 || j >= list.length) return;
+    pushUndo(); [list[i], list[j]] = [list[j], list[i]]; setToc(p, list); tocSel = [p.id, j];
+  }
+  renderThumbs(); renderToc();
+}
+PCX.tocMore = tocMore;
+{ const sb1 = selBar;
+  selBar = function(pel, r){
+    sb1(pel, r);
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.a = 'toc'; b.textContent = 'しおり';
+    b.onclick = ev => {
+      ev.stopPropagation();
+      const p = pageById(SEL.pid), t = selText().replace(/\s+/g, ' ').trim().slice(0, 120); if (!p || !t) return;
+      let lv = 1; const i = S.pages.indexOf(p);
+      for (let j = i; j >= 0; j--){ const l = tocOf(S.pages[j]); if (l.length){ lv = l[l.length - 1].lv; break; } }
+      pushUndo(); setToc(p, [...tocOf(p).map(x => ({...x})), {t, lv}]); selClear();
+      renderThumbs(); renderToc(); toast(`しおり「${t}」を ${i + 1} ページに付けました`);
+    };
+    SEL.bar?.appendChild(b);
+  };
+}
+
+
 buildGroup();
 armDown();
 document.body.classList.add('vg-pc');
