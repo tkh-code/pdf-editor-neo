@@ -6,13 +6,13 @@
 (function(){var P='neo:',S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
 S.getItem=function(k){return g.call(this,P+k)};S.setItem=function(k,v){return s.call(this,P+k,v)};S.removeItem=function(k){return r.call(this,P+k)};
 var F=IDBFactory.prototype,o=F.open,d=F.deleteDatabase;F.open=function(n,v){return v===undefined?o.call(this,'neo-'+n):o.call(this,'neo-'+n,v)};F.deleteDatabase=function(n){return d.call(this,'neo-'+n)};})();</script>
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n8"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n9"><\/script>');</script>
 <title>very goodnote neo — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote neo"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219n8">
+<link rel="stylesheet" href="notebook.css?v=20261219n9">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -195,7 +195,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219n8">
+<link rel="stylesheet" href="app.css?v=20261219n9">
 </head>
 <body>
 <div id="app">
@@ -438,8 +438,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219n8';
-const APP_INFO = {ver:'neo v1.1.7', date:'2026-12-19 20:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219n9';
+const APP_INFO = {ver:'neo v1.1.8', date:'2026-12-19 21:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -544,14 +544,45 @@ async function pjOpen({file, data, name, keep}){
     for (let i = 1; i <= doc.numPages; i++){
       const p = await doc.getPage(i), v = p.getViewport({scale:1});
       const an = await p.getAnnotations({intent:'display'});
-      if (an.some(a => PJ_IMPORT.has(a.subtype))){ if (!keep){ doc.destroy(); return null; } imp = true; }
+      if (an.some(a => PJ_IMPORT.has(a.subtype))) imp = true;   // neo v1.1.8：取り込む注釈があっても PDF.js で先に出し、取り込みは後から（pjImportLater）
       pages.push({src:sid, index:i - 1, w:v.width, h:v.height, rot:p.rotate});
     }
   } catch(e){ doc.destroy(); return null; }
   await pjToc(doc, pages).catch(() => {});
   // 保存したデータを開き直すとき（keep）は書き込みが中身に入っているので、取り込み済みの注釈は表示しない
-  PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
-  return {id:sid, name, pages};
+  // 保存したデータを開き直すとき（keep）は取り込み済みなので注釈を出さない。そうでなければ取り込みが届くまで注釈の見た目を出しておく
+  PJ.src.set(sid, {doc, blob, name, py:null, annMode:imp && keep ? L.AnnotationMode.DISABLE : L.AnnotationMode.ENABLE});
+  return imp && !keep ? {id:sid, name, pages, later:true} : {id:sid, name, pages};
+}
+// 注釈を後から書き込みに取り込む（neo v1.1.8）：前は取り込む注釈のある PDF を Python で開いていたので、Python の読み込みを
+// 待って 1 ページ目まで iPad で 14 秒かかった。いまは PDF.js で先に出し（注釈は見た目だけ）、後ろで Python が注釈を書き込みにして、
+// 注釈を外した PDF に差し替える（PJ_PENDING が 0 になったら終わり）
+window.PJ_PENDING = 0;
+async function pjImportLater(sid){
+  window.PJ_PENDING++;
+  try {
+    const o = PJ.src.get(sid); if (!o) return;
+    const r = await wcall('importOnly', {file:o.blob});
+    // ページがまだ S.pages に入っていなければ少し待つ（開く処理の途中）
+    for (let i = 0; i < 100 && !S.pages.some(p => p.src === sid); i++) await new Promise(res => setTimeout(res, 100));
+    const mine = S.pages.filter(p => p.src === sid); if (!mine.length) return;   // もう閉じた
+    const f = new File([r.data], o.name || 'document.pdf', {type:'application/pdf'});
+    const info = await pjOpen({file:f, name:o.name, keep:true});
+    if (!info) return;
+    const AS = window.NBX && NBX.AS, old = AS && AS.files.get(sid);
+    if (AS) AS.files.set(info.id, {key:'file:' + Date.now().toString(36) + '_' + info.id, k:0, name:o.name, blob:f});
+    let n = 0;
+    S.pages.forEach(p => {
+      if (p.src !== sid) return;
+      p.src = info.id;
+      (r.pages[p.index ?? 0] || []).forEach(a => { p.anns.push({...a, id:nid()}); n++; });
+    });
+    if (old && AS && !S.pages.some(p => p.src === sid)) AS.files.delete(sid);
+    renderAll();
+    try { NBX.LIB.autosave && NBX.LIB.autosave(true); } catch(e){}   // 差し替えた PDF と取り込んだ書き込みを端末に残す
+    if (n) toast(`PDF の注釈 ${n} 件を書き込みとして取り込みました`, 2500);
+  } catch(e){ console.warn('注釈の取り込み', e); }
+  finally { window.PJ_PENDING--; }
 }
 // PDF にもとから入っている目次（しおり）を、ページごとの p.toc に分けて持つ（v1.0.92）
 async function pjToc(doc, pages){
@@ -615,7 +646,7 @@ async function pjSwap(args){
   return rep(args);
 }
 async function call(cmd, args, transfer){
-  if (cmd === 'open'){ const r = await pjOpen(args).catch(() => null); if (r) return r; const {keep, ...a} = args; return wcall('open', a, transfer); }
+  if (cmd === 'open'){ const r = await pjOpen(args).catch(() => null); if (r){ if (r.later) pjImportLater(r.id); return r; } const {keep, ...a} = args; return wcall('open', a, transfer); }
   if (cmd === 'render' && !args.py && (args.src === 'blank' || PJ.src.has(args.src))) return pjRender(args);   // py:1 は寸法どおりの画像が要るとき（文字認識・見比べ）
   if (cmd === 'close' && PJ.src.has(args.src)){
     const o = PJ.src.get(args.src); PJ.src.delete(args.src); try { o.doc.destroy(); } catch(e){}
@@ -3476,15 +3507,15 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219n8"></script>
-<script src="sync.js?v=20261219n8"></script>
-<script src="support.js?v=20261219n8"></script>
-<script src="extras.js?v=20261219n8"></script>
-<script src="cloud.js?v=20261219n8"></script>
-<script src="bake.js?v=20261219n8"></script>
-<script src="detail.js?v=20261219n8"></script>
-<script src="pgview.js?v=20261219n8"></script>
-<script src="toolbox.js?v=20261219n8"></script>
+<script src="notebook.js?v=20261219n9"></script>
+<script src="sync.js?v=20261219n9"></script>
+<script src="support.js?v=20261219n9"></script>
+<script src="extras.js?v=20261219n9"></script>
+<script src="cloud.js?v=20261219n9"></script>
+<script src="bake.js?v=20261219n9"></script>
+<script src="detail.js?v=20261219n9"></script>
+<script src="pgview.js?v=20261219n9"></script>
+<script src="toolbox.js?v=20261219n9"></script>
 <script>/* PC だけの機能（pc.js）：PC と判定したとき、または「メニュー＞表示＞PC の機能」を入にしたときだけ読み込む。iPad では読み込まない */
 (function(){
   var K = 'vgn.pcmode', m = 'auto'; try { m = localStorage.getItem(K) || 'auto'; } catch(e){}
@@ -3492,7 +3523,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
   var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
   window.VGN_PC = m === 'on' || (m === 'auto' && !touchOnly);
   // 起動（1 ページ目が出るまで）の重さを変えないよう、読み込みが終わってから足す
-  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261219n8'; document.head.appendChild(s); };
+  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261219n9'; document.head.appendChild(s); };
     if (document.readyState === 'complete') setTimeout(go, 0); else addEventListener('load', function(){ setTimeout(go, 0); }); }
   var sec = document.querySelector('#moreMenu #bPanels'); sec = sec && sec.parentNode; if (!sec) return;
   var b = document.createElement('button'); b.className = 'tb'; b.id = 'bPcMode'; b.type = 'button';
@@ -3504,7 +3535,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
     if (on !== !!window.VGN_PC) toast((on ? 'PC の機能を入れます' : 'PC の機能を外します') + '。開き直すと切り替わります', 4000); };
   show(); sec.appendChild(b);
 })();</script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n8"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n9"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');

@@ -46,6 +46,16 @@ const handlers = {
       return info;
     } catch (err){ try { core.py.FS.unlink(path); } catch(e){} throw err; }
   },
+  // 注釈を書き込みに取り込むだけ（表示は PDF.js で先に出す。index.html の pjImportLater）
+  async importOnly({file}){
+    const path = `/in/imp${++nFile}.pdf`;
+    core.py.FS.writeFile(path, new Uint8Array(await file.arrayBuffer()), {canOwn: true});
+    try {
+      const r = core.api_import_only(path), js = r.get(0), b = r.get(1); r.destroy();
+      const data = b.toJs(); b.destroy();
+      return {pages: JSON.parse(js), data};
+    } finally { try { core.py.FS.unlink(path); } catch(e){} }
+  },
   async image({data}){ return JSON.parse(core.api_image(data)); },
   async render(q){ return toBytes(core.api_render(JSON.stringify(q))); },
   async spans(q){ return JSON.parse(core.api_spans(JSON.stringify(q))); },

@@ -1170,6 +1170,22 @@ def api_open(data, name):
     return json.dumps(add_source(_bytes(data), name), ensure_ascii=False)
 
 
+def import_only(path):
+    """注釈を書き込みに取り込むだけ（開いて表示するのは PDF.js、index.html の pjImportLater）。
+    取り込んだ注釈を外した PDF と、ページごとの書き込みを返す。この PDF は残さない（メモリを使わない）。"""
+    doc = pymupdf.open(path)
+    try:
+        pages = [import_annots(p) if p.first_annot else [] for p in doc]
+        return pages, doc.tobytes(garbage=0)
+    finally:
+        doc.close()
+
+
+def api_import_only(path):
+    pages, data = import_only(path)
+    return json.dumps(pages, ensure_ascii=False), data
+
+
 def api_open_path(path, name):
     return json.dumps(add_source(None, name, path), ensure_ascii=False)
 
