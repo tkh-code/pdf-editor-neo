@@ -1,8 +1,8 @@
 // ===== アカウント（Google アカウントでログインし、ノートを本人の Google ドライブに保存する）=====
-// ・この端末の IndexedDB はそのまま使い（すぐ開ける控え）、変わったデータをドライブの「very goodnote」フォルダへ送る
+// ・この端末の IndexedDB はそのまま使い（すぐ開ける控え）、変わったデータをドライブの「very goodnote neo」フォルダへ送る
 // ・ドライブ側で増えた・変わった・消えたデータは、この端末にも取り込む（別の端末で書いたノートも一覧に出る）
 // ・データ 1 件（doc:/meta:/file:/audio:/folders）＝ドライブのファイル 1 つ
-//   - 書き込みごとの PDF（out:）だけ「very goodnote」フォルダに「ノート名.pdf」で置く（キーは appProperties.vgnk）
+//   - 書き込みごとの PDF（out:）だけ「very goodnote neo」フォルダに「ノート名.pdf」で置く（キーは appProperties.vgnk）
 //     v1.0.57 までは元の PDF（file:）をフォルダに置いていた → 書き込みが見えないので、out: ができたノートから元の PDF を隠し場所へ移す
 //   - 書き込み・一覧用・録音・画像などはアプリ専用の隠し場所（appDataFolder、ファイル名＝キー）に置き、ドライブの画面には出さない
 //   - v1.0.43 でフォルダにキー名のまま置いたファイルは、取り込んでから新しい置き方で送り直し、ごみ箱へ移す
@@ -16,7 +16,8 @@ const {IDB, AS, LIB} = X;
 // Google Cloud で作った OAuth クライアント ID（README「アカウント（Google ドライブ保存）の準備」）
 const CLIENT_ID = '1081100500842-jau5lt8i3b9ur15l1e01opo39l1bs0lk.apps.googleusercontent.com';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata openid email';
-const FOLDER = 'very goodnote';
+const FOLDER = 'very goodnote neo';
+const AP = 'neo~';   // neo：元の very goodnote neo と同じ Google のアプリ（隠し場所も同じ）なので、隠し場所のファイル名に付けて分ける
 const DRV = 'https://www.googleapis.com/drive/v3/', UP = 'https://www.googleapis.com/upload/drive/v3/files';
 const SYNC_RE = /^(doc|meta|file|audio|out):|^folders$/;
 
@@ -143,11 +144,11 @@ async function api(url, opt = {}){
 const qs = o => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
 async function ensureFolder(){
   if (C.folder) return C.folder;
-  const q = `mimeType='application/vnd.google-apps.folder' and name='${FOLDER}' and trashed=false and appProperties has { key='vgn' and value='root' }`;
+  const q = `mimeType='application/vnd.google-apps.folder' and name='${FOLDER}' and trashed=false and appProperties has { key='vgn' and value='neoroot' }`;
   const j = await (await api('files?' + qs({q, fields:'files(id)', spaces:'drive'}))).json();
   let id = j.files && j.files[0] && j.files[0].id;
   if (!id){
-    const r = await api('files?fields=id', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:FOLDER, mimeType:'application/vnd.google-apps.folder', appProperties:{vgn:'root'}})});
+    const r = await api('files?fields=id', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name:FOLDER, mimeType:'application/vnd.google-apps.folder', appProperties:{vgn:'neoroot'}})});
     id = (await r.json()).id;
   }
   C.folder = id; ls('folder', id); return id;
@@ -164,7 +165,7 @@ async function listIn(q, space){
 async function listRemote(){
   const rem = {}, old = {}, legacy = {};
   const add = (o, k, f, sp) => { if (!o[k] || +f.version > +o[k].v) o[k] = {id:f.id, v:String(f.version), type:f.mimeType, name:f.name, sp}; };
-  for (const f of await listIn(`'appDataFolder' in parents and trashed=false`, 'appDataFolder')) if (SYNC_RE.test(f.name)) add(rem, f.name, f, 'app');
+  for (const f of await listIn(`'appDataFolder' in parents and trashed=false`, 'appDataFolder')) if (f.name.startsWith(AP) && SYNC_RE.test(f.name.slice(AP.length))) add(rem, f.name.slice(AP.length), f, 'app');
   for (const f of await listIn(`'${C.folder}' in parents and trashed=false`, 'drive')){
     const k = f.appProperties && f.appProperties.vgnk;
     if (k && k.startsWith('file:')) add(legacy, k, f, 'pdf');   // 前の版でフォルダに置いた元の PDF
@@ -226,7 +227,7 @@ async function upload(k){
   const nm = pdf ? ((await pdfNames()).get(k) || '無題.pdf') : k;
   const meta = r ? (pdf && r.name !== nm ? {name:nm} : {})
     : pdf ? {name:nm, parents:[C.folder], mimeType:type, appProperties:{vgn:'1', vgnk:k}}
-    : {name:k, parents:['appDataFolder'], mimeType:type, appProperties:{vgn:'1'}};
+    : {name:AP + k, parents:['appDataFolder'], mimeType:type, appProperties:{vgn:'1'}};
   let res;
   if (body.size < 4.5e6){
     const bd = 'vgn' + Math.random().toString(36).slice(2);
@@ -457,7 +458,7 @@ setState(!C.email ? 'off' : tokOK() ? 'ok' : 'need');
 // ---- 同じアカウントの端末を自動でつなぐための合言葉（v1.0.85）----
 // ドライブの隠し場所（appDataFolder）に 1 つだけ置く。同じアカウントでログインした端末だけが読める。
 // 2 台が同時に作ったときは、先に作った方を使う（作ったあとに読み直して、いちばん古いものを使う）
-const LK = 'vgn-linkkey';
+const LK = 'neo~vgn-linkkey';
 async function linkKey(){
   if (!C.email) return null;
   const ck = 'lk:' + C.email, c = lg(ck); if (c) return c;

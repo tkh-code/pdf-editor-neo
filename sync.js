@@ -11,7 +11,7 @@ const X = window.NBX;
 if (!X) return;
 const PEERJS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
 const QRJS = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
-const PREFIX = 'inklink-v1-';
+const PREFIX = 'vgneo-v1-';   // neo：元の very goodnote neo とつながらないように
 const CHUNK = 64 * 1024;
 const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const rnd = (n, abc = 'abcdefghijkmnpqrstuvwxyz23456789') => { const a = crypto.getRandomValues(new Uint8Array(n)); return [...a].map(v => abc[v % abc.length]).join(''); };
@@ -615,7 +615,7 @@ async function renderPop(){
     if (SY.role === 'host') h += await filesBox() + linkBox() + `<div class="sy-code sm">コード <b>${SY.code}</b></div>`;
     h += `<div class="sy-btns"><button class="tb" data-stop>切断する</button></div>`;
   } else if (SY.role === 'host'){
-    h += `<p class="sy-note">もう一方の端末（iPad など）で very goodnote を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
+    h += `<p class="sy-note">もう一方の端末（iPad など）で very goodnote neo を開き、「つなぐ」でこのコードを入れてください。カメラで QR を読んでも開けます。</p>
       <div class="sy-code">${SY.code ? SY.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '……'}</div>
       <div class="sy-qr" id="syQR"></div>
       ${SY.code ? await filesBox() + linkBox() : ''}
@@ -653,7 +653,7 @@ pop.addEventListener('click', e => {
   else if ('host' in b.dataset) host(X.AS.meta && X.AS.meta.share);
   else if ('rejoin' in b.dataset){ const mj = X.AS.meta && X.AS.meta.join; if (mj) join(mj.code, mj.token); }
   else if ('copy' in b.dataset){ copyLink(); }
-  else if ('share' in b.dataset){ navigator.share({title: 'very goodnote：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（very goodnote）', url: joinURL()}).catch(() => {}); }
+  else if ('share' in b.dataset){ navigator.share({title: 'very goodnote neo：' + String(S.fileName || '').replace(/\.pdf$/i, ''), text: '一緒に書き込めます（very goodnote neo）', url: joinURL()}).catch(() => {}); }
   else if ('join' in b.dataset) join(pop.querySelector('#syCode').value);
   else if ('addcur' in b.dataset){ setShared(X.AS.docId, true); }
   else if ('goshared' in b.dataset){ const id = SY.sharedLocalId(); if (id) X.LIB.openDoc(id); closePop(); }

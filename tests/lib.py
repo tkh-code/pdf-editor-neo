@@ -5,7 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SAMPLES = os.path.join(HERE, 'samples')
 PRIVATE = os.path.join(HERE, 'private')
-PORT = 8890
+PORT = int(os.environ.get('NB_PORT', '8890'))   # 元の very goodnote の試験と同時に流すときは NB_PORT で変える
 URL = f'http://127.0.0.1:{PORT}/'
 
 

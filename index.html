@@ -2,13 +2,17 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219b"><\/script>');</script>
-<title>very goodnote — PDF 書き込み・PC と iPad で同時編集</title>
+<script>/* very goodnote neo：元の very goodnote と同じ tkh-code.github.io で動くので、端末の保存先（localStorage・sessionStorage・IndexedDB）を分ける */
+(function(){var P='neo:',S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
+S.getItem=function(k){return g.call(this,P+k)};S.setItem=function(k,v){return s.call(this,P+k,v)};S.removeItem=function(k){return r.call(this,P+k)};
+var F=IDBFactory.prototype,o=F.open,d=F.deleteDatabase;F.open=function(n,v){return v===undefined?o.call(this,'neo-'+n):o.call(this,'neo-'+n,v)};F.deleteDatabase=function(n){return d.call(this,'neo-'+n)};})();</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n1"><\/script>');</script>
+<title>very goodnote neo — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote neo"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219b">
+<link rel="stylesheet" href="notebook.css?v=20261219n1">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -191,14 +195,14 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219b">
+<link rel="stylesheet" href="app.css?v=20261219n1">
 </head>
 <body>
 <div id="app">
   <div id="toolbar">
     <div id="tabBar"></div>
     <div class="bar1">
-    <h1 class="brand" title="very goodnote：PDF に手書きで書き込む。PC と iPad で同時に編集"><img src="icon_192.png?v=pp2" alt=""><span class="logo"><b>very</b> <i>goodnote</i></span><span class="ver" id="brVer" title="バージョンと更新日時"></span></h1>
+    <h1 class="brand" title="very goodnote neo：PDF に手書きで書き込む。PC と iPad で同時に編集"><img src="icon_192.png?v=pp2" alt=""><span class="logo"><b>very</b> <i>goodnote</i></span><span class="ver" id="brVer" title="バージョンと更新日時"></span></h1>
     <div class="acct" id="acct" title="ログイン・つなぐ・サポート"><button class="tb sync" id="bSync" title="PC と iPad をつないで同時に編集する"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><i class="dot"></i><span class="lbl">つなぐ</span></button></div>
     <button class="tb" id="bHome" title="保存したデータの一覧に戻る（開いているデータは自動で保存されています）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="lbl">一覧</span></button>
     <div class="grp">
@@ -434,8 +438,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219b';
-const APP_INFO = {ver:'v1.0.99', date:'2026-12-19 13:50'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219n1';
+const APP_INFO = {ver:'neo v1.1.0', date:'2026-12-19 14:26'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -994,7 +998,7 @@ function updateButtons(){
   for (const id of ['#bSave','#bSplit','#pRotL','#pRotR','#pDup','#pBlank','#pDel']) $(id).disabled = !has;
   $('#empty').style.display = has ? 'none' : 'flex';
   $('#stFile').textContent = S.fileName ? (S.fileName + (S.dirty ? ' *' : '')) : 'ファイルなし';
-  document.title = (S.fileName ? S.fileName + (S.dirty ? ' *' : '') + ' - ' : '') + 'very goodnote';
+  document.title = (S.fileName ? S.fileName + (S.dirty ? ' *' : '') + ' - ' : '') + 'very goodnote neo';
 }
 async function exportPDF(pages, opts){
   const spec = await exportSpec(pages, opts);
@@ -3458,16 +3462,16 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219b"></script>
-<script src="sync.js?v=20261219b"></script>
-<script src="support.js?v=20261219b"></script>
-<script src="extras.js?v=20261219b"></script>
-<script src="cloud.js?v=20261219b"></script>
-<script src="bake.js?v=20261219b"></script>
-<script src="detail.js?v=20261219b"></script>
-<script src="pgview.js?v=20261219b"></script>
-<script src="toolbox.js?v=20261219b"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219b"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261219n1"></script>
+<script src="sync.js?v=20261219n1"></script>
+<script src="support.js?v=20261219n1"></script>
+<script src="extras.js?v=20261219n1"></script>
+<script src="cloud.js?v=20261219n1"></script>
+<script src="bake.js?v=20261219n1"></script>
+<script src="detail.js?v=20261219n1"></script>
+<script src="pgview.js?v=20261219n1"></script>
+<script src="toolbox.js?v=20261219n1"></script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n1"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');

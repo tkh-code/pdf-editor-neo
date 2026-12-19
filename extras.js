@@ -1,4 +1,4 @@
-// very goodnote 追加機能：タグ・ノート間リンク（バックリンク）・タスクとカレンダー・録音と手書きの同期再生・Markdown/テキスト書き出し・一覧の検索
+// very goodnote neo 追加機能：タグ・ノート間リンク（バックリンク）・タスクとカレンダー・録音と手書きの同期再生・Markdown/テキスト書き出し・一覧の検索
 // データはこの端末の IndexedDB（meta:<id> の tags / links / dlinks / tasks / recs / text、録音は audio:<recId>）。共有相手には送らない。
 (() => {
 'use strict';
@@ -333,13 +333,13 @@ function icsDate(t){
   return [`DTSTART;TZID=Asia/Tokyo:${f(s)}`, `DTEND;TZID=Asia/Tokyo:${f(e)}`];
 }
 function buildICS(groups){
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//very goodnote//JA', 'CALSCALE:GREGORIAN',
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//very goodnote neo//JA', 'CALSCALE:GREGORIAN',
     'BEGIN:VTIMEZONE', 'TZID:Asia/Tokyo', 'BEGIN:STANDARD', 'DTSTART:19700101T000000', 'TZOFFSETFROM:+0900', 'TZOFFSETTO:+0900', 'TZNAME:JST', 'END:STANDARD', 'END:VTIMEZONE'];
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   let n = 0;
   for (const {m, tasks} of groups) for (const t of tasks){
     if (!t.due || t.done) continue; n++;
-    L.push('BEGIN:VEVENT', `UID:${t.id}@verygoodnote`, `DTSTAMP:${stamp}`, ...icsDate(t), `SUMMARY:${icsEsc(t.text)}`, `DESCRIPTION:${icsEsc('very goodnote「' + title(m) + '」のタスク')}`, 'END:VEVENT');
+    L.push('BEGIN:VEVENT', `UID:${t.id}@verygoodnote`, `DTSTAMP:${stamp}`, ...icsDate(t), `SUMMARY:${icsEsc(t.text)}`, `DESCRIPTION:${icsEsc('very goodnote neo「' + title(m) + '」のタスク')}`, 'END:VEVENT');
   }
   L.push('END:VCALENDAR');
   return {text:L.join('\r\n'), n};
@@ -352,7 +352,7 @@ async function downloadICS(groups, name){
 function gcalURL(t, docTitle){
   let dates = '';
   if (t.due){ const [s, e] = icsDate(t).map(x => x.split(':').pop()); dates = `&dates=${s}/${e}`; }
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(t.text)}${dates}&details=${encodeURIComponent('very goodnote「' + docTitle + '」のタスク')}&ctz=Asia/Tokyo`;
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(t.text)}${dates}&details=${encodeURIComponent('very goodnote neo「' + docTitle + '」のタスク')}&ctz=Asia/Tokyo`;
 }
 
 // ===== 録音と手書きの同期 =====
@@ -622,7 +622,7 @@ async function augmentLib(){
     let qt = 0; qi.oninput = () => { LS.q = qi.value; clearTimeout(qt); qt = setTimeout(() => filterLib(metas), 120); };
     wrap.onclick = async e => {
       const lt = e.target.closest('[data-lt]'); if (lt){ setLibTag(lt.dataset.lt); return; }
-      if (e.target.closest('#nxIcsAll')) return downloadICS(metas.map(m => ({m, tasks:m.tasks || []})), 'very goodnote');
+      if (e.target.closest('#nxIcsAll')) return downloadICS(metas.map(m => ({m, tasks:m.tasks || []})), 'very goodnote neo');
       if (e.target.closest('#nxMdAll')) return exportAll(metas);
       const ck = e.target.closest('[data-tk]'); if (ck){ const m = byId.get(ck.dataset.doc), t = m && (m.tasks || []).find(x => x.id === ck.dataset.tk); if (t){ t.done = ck.checked; t.doneAt = Date.now(); await putMeta(m); setTimeout(() => LIB.renderLib(), 250); } return; }
       const op = e.target.closest('[data-op]') || e.target.closest('.nx-row .g'); if (op){ const row = op.closest('.nx-row'), id = op.dataset.op || row.querySelector('[data-doc]')?.dataset.doc; if (id) LIB.openDoc(id); }
@@ -663,9 +663,9 @@ document.addEventListener('click', async e => {
 async function exportAll(metas){
   const box = document.getElementById('welLib'), ids = [...box.querySelectorAll('.lib-item:not(.nx-hide)')].map(e => e.dataset.id);
   const list = ids.map(id => metas.find(m => m.id === id)).filter(Boolean); if (!list.length) return toast('書き出すノートがありません');
-  const titles = await titleMap(), parts = [`# very goodnote 書き出し（${ymd(new Date())}・${list.length} 件）`, ''];
+  const titles = await titleMap(), parts = [`# very goodnote neo 書き出し（${ymd(new Date())}・${list.length} 件）`, ''];
   for (const m of list) parts.push(mdOf(m, await docPages(m.id), {front:false, level:2, titles}), '---', '');
-  await saveBlob(`very goodnote_${ymd(new Date())}.md`, async () => new Blob([parts.join('\n')], {type:'text/markdown'}), {description:'Markdown', accept:{'text/markdown':['.md']}});
+  await saveBlob(`very goodnote neo_${ymd(new Date())}.md`, async () => new Blob([parts.join('\n')], {type:'text/markdown'}), {description:'Markdown', accept:{'text/markdown':['.md']}});
 }
 // 一覧が描き直されたら付け足す
 const lib = document.getElementById('welLib');
