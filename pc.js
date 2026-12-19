@@ -94,6 +94,7 @@ function armDown(){
   if (want) addEventListener('pointerdown', onDown, true); else removeEventListener('pointerdown', onDown, true);
 }
 function onDown(e){
+  if (document.body.classList.contains('nb-view')) return;   // 閲覧中は PC の道具も動かさない
   const t = TOOLS.find(x => x.k === S.tool); if (!t || !t.down || e.button !== 0) return;
   const pel = e.target.closest && e.target.closest('#pages .page'); if (!pel) return;
   if (e.target.closest('.ann.sel, .h, .pcx-bar')) return;   // 選んでいる書き込みのつまみは本体へ、選んだ文字の欄はそのまま

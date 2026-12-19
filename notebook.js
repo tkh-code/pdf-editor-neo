@@ -431,13 +431,11 @@ function fingerTap(e, annEl){
   addEventListener('pointerup', done, true); addEventListener('pointercancel', done, true);
 }
 // 閲覧モード：書き込み・選択をしない（ペンでもスクロールできる）。v1.0.68
-NB.view = ls('view', false);
-function setView(on){ NB.view = !!on; lsSet('view', NB.view); viewer.classList.toggle('nb-viewonly', NB.view); renderPenBar(); }
-viewer.classList.toggle('nb-viewonly', NB.view);
-// 開いたら閲覧モード（v1.0.88）：資料を開くたびに閲覧モードから始める
-NB.viewDef = ls('viewDef', false);
-if (NB.viewDef){ NB.view = true; viewer.classList.add('nb-viewonly'); }
-addEventListener('margin:docopen', () => { if (NB.viewDef && !NB.view) setView(true); });
+// neo v1.1.7（元の版 v1.0.101 と同じ）：開いたときはいつも書ける状態から始める（「開いたら閲覧」は廃止）。閲覧中は左の道具箱を隠す
+NB.view = false; lsSet('view', false);
+function setView(on){ NB.view = !!on; lsSet('view', NB.view); viewer.classList.toggle('nb-viewonly', NB.view); document.body.classList.toggle('nb-view', NB.view); renderPenBar(); }
+viewer.classList.remove('nb-viewonly');
+addEventListener('margin:docopen', () => { if (NB.view) setView(false); });
 viewer.addEventListener('pointerdown', e => {
   if (!e.target.closest('#pages')) return;
   if (tapeTap(e)) return;
@@ -1510,7 +1508,7 @@ function favHTML(){
   return FAVS.map((f, i) => `<button class="nb-fav${favKey(f) === cur ? ' on' : ''}" data-fav="${i}" title="お気に入り：${nm[f.t]} ${f.width}pt（長押しで外す）">${ico(f)}</button>`).join('')
     + (cur ? `<button class="nb-fav nb-favadd" data-favadd title="今のペンをお気に入りに入れる">☆</button>` : '');
 }
-const viewBtn = () => `<span class="nb-sep"></span><button class="nb-tx nb-viewbtn${NB.view ? ' on' : ''}" data-view title="オン：書き込み・選択をせず見るだけ（ペンでもスクロール）">閲覧</button><button class="nb-tx${NB.viewDef ? ' on' : ''}" data-viewdef title="オン：資料を開くたびに閲覧モードから始める（書くときは「閲覧」を押して戻す）">開いたら閲覧</button>`;
+const viewBtn = () => `<span class="nb-sep"></span><button class="nb-tx nb-viewbtn${NB.view ? ' on' : ''}" data-view title="オン：書き込み・選択をせず見るだけ（ペンでもスクロール）">閲覧</button>`;
 function renderPenBar(){
   const t = S.tool, sh = shapeTarget();
   if (NB.view){ bar.innerHTML = '<span class="nb-hint">閲覧モード：書き込みできません（テープはタップで開閉）</span>' + viewBtn(); placeBar(); bar.classList.add('show'); return; }
@@ -1552,7 +1550,6 @@ bar.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b._long){ b._long = false; return; }
   if ('lypop' in b.dataset){ lyPopToggle(b); b.classList.toggle('on', !lyPop.hidden); return; }
-  if ('viewdef' in b.dataset){ NB.viewDef = !NB.viewDef; lsSet('viewDef', NB.viewDef); if (NB.viewDef && !NB.view) setView(true); else renderPenBar(); toast(NB.viewDef ? '開いたら閲覧：オン（資料を開くたびに閲覧モードから始める）' : '開いたら閲覧：オフ', 2200); return; }
   if ('view' in b.dataset){ setView(!NB.view); toast(NB.view ? '閲覧モード：書き込みできません（もう一度押すと戻ります）' : '閲覧モードを終えました', 2000); return; }
   if (b.dataset.fav){ const f = FAVS[+b.dataset.fav]; if (!f) return; if (S.tool !== f.t) setTool(f.t); Object.assign(S.styles[f.t], {color:f.color, width:f.width}); if (f.t === 'ink') S.styles.ink.dash = f.dash || 'solid'; saveStyles(); renderPenBar(); renderProps(); return; }
   if ('favadd' in b.dataset){ const f = curFav(); if (!FAVS.some(x => favKey(x) === favKey(f))){ FAVS.push(f); if (FAVS.length > 10) FAVS.shift(); lsSet('favs', FAVS); toast('お気に入りに入れました（長押しで外す）', 1500); } renderPenBar(); return; }

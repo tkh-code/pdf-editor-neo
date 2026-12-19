@@ -490,3 +490,5 @@ body .cld-bar .ic{background:none;color:#111827;width:auto}
   /* 縦向きなどで色・太さの帯が入りきらないときは、並びはそのままで 2 段に折り返す（隠れた右側に気づけないため） */
   #toolbar>#penBar{flex-wrap:wrap;height:auto;min-height:50px;row-gap:4px;padding-top:4px;padding-bottom:4px}
 }
+body.nb-view #tbox{display:none!important}   /* neo v1.1.7（元の版 v1.0.101）閲覧中は道具箱を隠す */
+body.nb-view .pcx-bar,body.nb-view .pcx-sel,body.nb-view .pcx-crop,body.nb-view .pcx-ps{display:none!important}   /* PC の欄・選んだ文字・枠も隠す */

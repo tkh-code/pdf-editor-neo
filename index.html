@@ -6,13 +6,13 @@
 (function(){var P='neo:',S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
 S.getItem=function(k){return g.call(this,P+k)};S.setItem=function(k,v){return s.call(this,P+k,v)};S.removeItem=function(k){return r.call(this,P+k)};
 var F=IDBFactory.prototype,o=F.open,d=F.deleteDatabase;F.open=function(n,v){return v===undefined?o.call(this,'neo-'+n):o.call(this,'neo-'+n,v)};F.deleteDatabase=function(n){return d.call(this,'neo-'+n)};})();</script>
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n7"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n8"><\/script>');</script>
 <title>very goodnote neo — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote neo"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219n7">
+<link rel="stylesheet" href="notebook.css?v=20261219n8">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -195,7 +195,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219n7">
+<link rel="stylesheet" href="app.css?v=20261219n8">
 </head>
 <body>
 <div id="app">
@@ -438,8 +438,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219n7';
-const APP_INFO = {ver:'neo v1.1.6', date:'2026-12-19 19:30'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219n8';
+const APP_INFO = {ver:'neo v1.1.7', date:'2026-12-19 20:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -3476,15 +3476,15 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219n7"></script>
-<script src="sync.js?v=20261219n7"></script>
-<script src="support.js?v=20261219n7"></script>
-<script src="extras.js?v=20261219n7"></script>
-<script src="cloud.js?v=20261219n7"></script>
-<script src="bake.js?v=20261219n7"></script>
-<script src="detail.js?v=20261219n7"></script>
-<script src="pgview.js?v=20261219n7"></script>
-<script src="toolbox.js?v=20261219n7"></script>
+<script src="notebook.js?v=20261219n8"></script>
+<script src="sync.js?v=20261219n8"></script>
+<script src="support.js?v=20261219n8"></script>
+<script src="extras.js?v=20261219n8"></script>
+<script src="cloud.js?v=20261219n8"></script>
+<script src="bake.js?v=20261219n8"></script>
+<script src="detail.js?v=20261219n8"></script>
+<script src="pgview.js?v=20261219n8"></script>
+<script src="toolbox.js?v=20261219n8"></script>
 <script>/* PC だけの機能（pc.js）：PC と判定したとき、または「メニュー＞表示＞PC の機能」を入にしたときだけ読み込む。iPad では読み込まない */
 (function(){
   var K = 'vgn.pcmode', m = 'auto'; try { m = localStorage.getItem(K) || 'auto'; } catch(e){}
@@ -3492,7 +3492,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
   var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
   window.VGN_PC = m === 'on' || (m === 'auto' && !touchOnly);
   // 起動（1 ページ目が出るまで）の重さを変えないよう、読み込みが終わってから足す
-  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261219n7'; document.head.appendChild(s); };
+  if (window.VGN_PC){ var go = function(){ var s = document.createElement('script'); s.src = 'pc.js?v=20261219n8'; document.head.appendChild(s); };
     if (document.readyState === 'complete') setTimeout(go, 0); else addEventListener('load', function(){ setTimeout(go, 0); }); }
   var sec = document.querySelector('#moreMenu #bPanels'); sec = sec && sec.parentNode; if (!sec) return;
   var b = document.createElement('button'); b.className = 'tb'; b.id = 'bPcMode'; b.type = 'button';
@@ -3504,7 +3504,7 @@ setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の
     if (on !== !!window.VGN_PC) toast((on ? 'PC の機能を入れます' : 'PC の機能を外します') + '。開き直すと切り替わります', 4000); };
   show(); sec.appendChild(b);
 })();</script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n7"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n8"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
