@@ -81,18 +81,27 @@ function addMenu(label, icon, fn, title){
 
 // ---- 本体の関数を包む ----
 const st0 = window.setTool;
-window.setTool = function(t){ const r = st0.apply(this, arguments); syncGroup(); return r; };
+window.setTool = function(t){ const r = st0.apply(this, arguments); syncGroup(); armDown(); return r; };
 const mv0 = window.moveAnn;
 window.moveAnn = function(a, dx, dy){ const K = a && a.pc && KINDS[a.type]; if (K && K.move){ K.move(a, dx, dy); return; } return mv0.apply(this, arguments); };
-// PC の道具のときは、本体・notebook.js より先にポインタを受ける
-addEventListener('pointerdown', e => {
+// PC の道具のときは、本体・notebook.js より先にポインタを受ける。受け口は PDF 編集の道具を選んでいる間だけ付ける
+// （ペン・蛍光ペンなど本体の道具で書いている間は、pc.js のポインタの処理が 1 つも動かない）
+let downOn = false;
+function armDown(){
+  const want = TOOLS.some(x => x.k === S.tool);
+  if (want === downOn) return;
+  downOn = want;
+  if (want) addEventListener('pointerdown', onDown, true); else removeEventListener('pointerdown', onDown, true);
+}
+function onDown(e){
   const t = TOOLS.find(x => x.k === S.tool); if (!t || !t.down || e.button !== 0) return;
   const pel = e.target.closest && e.target.closest('#pages .page'); if (!pel) return;
   if (e.target.closest('.ann.sel, .h, .pcx-bar')) return;   // 選んでいる書き込みのつまみは本体へ、選んだ文字の欄はそのまま
   const p = pageById(pel.dataset.pid); if (!p) return;
   e.stopPropagation(); e.preventDefault();
   t.down(e, p, pel);
-}, true);
+}
+PCX.armed = () => downOn;   // 試験用
 
 // ==================================================================
 // 文字の選択・強調・下線・取消線（テキストレイヤ）
@@ -414,7 +423,7 @@ function psDraw(){
   PS.el.innerHTML = `<polyline points="${ptsAttr(close ? [...pts, pts[0]] : pts)}" fill="none" stroke="${st.color}" stroke-width="${st.width || 1}" stroke-dasharray="${4 / S.zoom} ${3 / S.zoom}"/>` +
     PS.pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="${2.5 / S.zoom}" fill="${st.color}"/>`).join('') + lab;
 }
-function psClear(){ PS.el?.remove(); Object.assign(PS, {pid:null, pts:[], hover:null, el:null, pel:null}); }
+function psClear(){ PS.el?.remove(); Object.assign(PS, {pid:null, pts:[], hover:null, el:null, pel:null}); removeEventListener('pointermove', psMove); }
 function psFinish(){
   const p = pageById(PS.pid), kind = PS.tsk[S.tool];
   // ダブルクリックで同じ所に 2 点入ったら 1 つにする
@@ -432,14 +441,15 @@ function psFinish(){
 }
 function psDown(e, p, pel){
   if (PS.pid && PS.pid !== p.id) psClear();
-  if (!PS.pid){ PS.pid = p.id; PS.pel = pel; }
+  if (!PS.pid){ PS.pid = p.id; PS.pel = pel; addEventListener('pointermove', psMove, {passive:true}); }
   const [x, y] = psSnap(e, ...ptFromEvent(e, pel));
   PS.pts.push([x, y]); PS.hover = null; psDraw();
 }
-addEventListener('pointermove', e => {
+// 頂点を置いている間だけ、カーソルに付いてくる線のために pointermove を受ける
+function psMove(e){
   if (!PS.pid || !PS.tsk[S.tool] || !PS.pel) return;
   PS.hover = psSnap(e, ...ptFromEvent(e, PS.pel)); psDraw();
-}, {passive:true});
+}
 addEventListener('dblclick', e => { if (PS.pid && PS.tsk[S.tool]){ e.preventDefault(); e.stopPropagation(); psFinish(); } }, true);
 addEventListener('keydown', e => {
   if (!PS.pid || !PS.tsk[S.tool]) return;
@@ -604,5 +614,6 @@ HINT.pcredact = '範囲をドラッグで囲むと黒く塗ります。保存す
 }
 
 buildGroup();
+armDown();
 document.body.classList.add('vg-pc');
 })();

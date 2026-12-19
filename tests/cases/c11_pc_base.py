@@ -39,6 +39,8 @@ async def run(T):
     T.ok(t and t[0] >= t[1] - 1, 'PC：pc.js は起動の後（load の後）に読む（起動の重さは変えない）', t)
     T.ok(await pg.evaluate("[...document.querySelectorAll('#tbox .tbx-fly [data-tool]')].filter(b=>['tsel','tmhl','tmul','tmso'].includes(b.dataset.tool)).length") == 4, 'PC：「PDF 編集」に文字の選択・強調・下線・取消線')
     T.ok(s['mode'] and '自動' in s['modeTxt'], 'PC：メニューに「PC の機能：自動」', s['modeTxt'])
+    arm = await pg.evaluate("[(setTool('ink'), PCX.armed()), (setTool('hlpen'), PCX.armed()), (setTool('tsel'), PCX.armed()), (setTool('select'), PCX.armed())]")
+    T.ok(arm == [False, False, True, False], 'PC：ポインタの受け口は PDF 編集の道具のときだけ（ペン・蛍光ペンでは付かない）', arm)
     await open_pdf(pg, sample('jp_text.pdf'), 3)
     await pg.evaluate(PC_ANN)
     pe = await pg.evaluate("getComputedStyle(document.querySelector('.ann[data-aid=pcx1]')).pointerEvents")
