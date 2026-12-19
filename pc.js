@@ -136,26 +136,40 @@ function rangeOf(F, i0, i1){
 PCX.kind('tmark', {
   prims(a){
     const col = a.color || '#ffe600';
-    return a.q.map(([x, y, w, h]) => a.kind === 'hl'
+    const P = a.q.map(([x, y, w, h]) => a.kind === 'hl'
       ? {k:'rect', x, y, w, h, fill:col, opacity:a.opacity ?? .4}
       : {k:'poly', pts:[[x, y + h * (a.kind === 'ul' ? .9 : .55)], [x + w, y + h * (a.kind === 'ul' ? .9 : .55)]], color:col, width:Math.max(.6, h * .07)});
+    // 置換：取消線＋差し替える文字を 1 行目の上に（全体の枠も文字の分だけ上へ広げる）
+    const x0 = Math.min(...a.q.map(r => r[0])), y0 = Math.min(...a.q.map(r => r[1]));
+    a.x = x0; a.w = Math.max(...a.q.map(r => r[0] + r[2])) - x0; a.y = y0; a.h = Math.max(...a.q.map(r => r[1] + r[3])) - y0;
+    if (a.kind === 'rp' && a.rep){
+      const [x, y, , h] = a.q[0], size = +Math.max(6, h * .8).toFixed(2);
+      P.push({k:'text', x, y:+(y - size * .25).toFixed(2), text:a.rep, size, color:col, font:'gothic'});
+      const tw = measureText(a.rep, 'gothic', size).w;
+      a.y = y - size * 1.25; a.h += size * 1.25; a.w = Math.max(a.w, x + tw - x0);
+    }
+    return P;
   },
   move(a, dx, dy){ a.x += dx; a.y += dy; a.q = a.q.map(([x, y, w, h]) => [x + dx, y + dy, w, h]); },
 });
-const TM = {tmhl:{kind:'hl', name:'文字の強調'}, tmul:{kind:'ul', name:'文字の下線'}, tmso:{kind:'so', name:'文字の取消線'}};
+const TM = {tmhl:{kind:'hl', name:'文字の強調'}, tmul:{kind:'ul', name:'文字の下線'}, tmso:{kind:'so', name:'文字の取消線'}, tmrp:{kind:'rp', name:'文字の置換'}};
 S.styles.tsel = null;
 S.styles.tmhl = {color:'#ffe600', opacity:.4};
 S.styles.tmul = {color:'#e00000'};
 S.styles.tmso = {color:'#e00000'};
+S.styles.tmrp = {color:'#e00000'};
 try { const sv = JSON.parse(localStorage.getItem('pcx.tm') || '{}'); for (const k in TM) if (sv[k]) Object.assign(S.styles[k], sv[k]); } catch(e){}
-function saveStyles(){ try { localStorage.setItem('pcx.tm', JSON.stringify({tmhl:S.styles.tmhl, tmul:S.styles.tmul, tmso:S.styles.tmso})); } catch(e){} }
+function saveStyles(){ try { localStorage.setItem('pcx.tm', JSON.stringify({tmhl:S.styles.tmhl, tmul:S.styles.tmul, tmso:S.styles.tmso, tmrp:S.styles.tmrp})); } catch(e){} }
 
 function addMark(p, kind, q, text, st){
   if (!q.length) return null;
+  let rp = '';
+  if (kind === 'rp'){ rp = prompt('置き換える文字（取消線の上に書きます）', ''); if (rp == null || !rp.trim()) return null; }
   const x0 = Math.min(...q.map(r => r[0])), y0 = Math.min(...q.map(r => r[1]));
   const a = {type:'tmark', pc:1, kind, q, text, color:st.color, x:x0, y:y0,
     w:Math.max(...q.map(r => r[0] + r[2])) - x0, h:Math.max(...q.map(r => r[1] + r[3])) - y0, id:nid()};
   if (kind === 'hl') a.opacity = st.opacity ?? .4;
+  if (kind === 'rp') a.rep = rp;
   PCX.fresh(a);
   pushUndo(); p.anns.push(a);
   renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
@@ -182,7 +196,7 @@ async function copyText(t){
 function selBar(pel, r){
   SEL.bar?.remove();
   const b = SEL.bar = document.createElement('div'); b.className = 'pcx-bar';
-  b.innerHTML = '<button type="button" data-a="copy">コピー</button><button type="button" data-a="tmhl">強調</button><button type="button" data-a="tmul">下線</button><button type="button" data-a="tmso">取消線</button>';
+  b.innerHTML = '<button type="button" data-a="copy">コピー</button><button type="button" data-a="tmhl">強調</button><button type="button" data-a="tmul">下線</button><button type="button" data-a="tmso">取消線</button><button type="button" data-a="tmrp">置換</button>';
   const last = r.q[r.q.length - 1], W = pel.clientWidth / S.zoom, H = pel.clientHeight / S.zoom;
   Object.assign(b.style, {left:(last[0] / W * 100) + '%', top:((last[1] + last[3]) / H * 100) + '%'});
   b.addEventListener('pointerdown', e => e.stopPropagation());
@@ -234,6 +248,7 @@ const IC = {
   tsel:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h9M9.5 5v11"/><path d="M15 9h4M17 9v10M15 19h4"/></svg>',
   tmhl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="9" fill="currentColor" opacity=".25" stroke="none"/><path d="M7 15l3-8 3 8M8.2 12.5h3.6M15 9v6"/></svg>',
   tmul:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4v7a5 5 0 0 0 10 0V4"/><path d="M5 20h14"/></svg>',
+  tmrp:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17h10"/><path d="M14 9l3-5 3 5M15.2 7h3.6"/><path d="M6 13l3-3 3 3"/></svg>',
   tmso:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 6.5C15 5 13.6 4.5 12 4.5 9.5 4.5 8 6 8 7.8c0 4 8 2.6 8 7 0 2-1.8 3.7-4.3 3.7-1.8 0-3.3-.7-4.2-2"/><path d="M4 12h16"/></svg>',
 };
 PCX.tool({k:'tsel', name:'文字の選択', icon:IC.tsel, title:'PDF の文字をドラッグで選ぶ → コピー（Ctrl+C）・強調・下線・取消線', down:(e, p, pel) => textDown(e, p, pel, null)});
@@ -241,14 +256,14 @@ for (const k in TM) PCX.tool({k, name:TM[k].name, icon:IC[k], title:TM[k].name +
 addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'c' && SEL.F && SEL.i0 >= 0 && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable){
     e.preventDefault(); e.stopPropagation(); copyText(selText());
-  } else if (e.key === 'Escape') selClear();
+  } else if (e.key === 'Escape'){ selClear(); cropClear?.(); }
 }, true);
 // 道具を変えたら選んだ文字は外す。右の欄の名前・説明
 const st1 = window.setTool;
 window.setTool = function(t){ if (t !== 'tsel') selClear(); const r = st1.apply(this, arguments); if (t === 'tsel' || TM[t]) preload(); return r; };
-const NAMES = {tsel:'文字の選択', tmhl:'文字の強調', tmul:'文字の下線', tmso:'文字の取消線', tmark:'文字の注釈'};
+const NAMES = {tsel:'文字の選択', tmhl:'文字の強調', tmul:'文字の下線', tmso:'文字の取消線', tmrp:'文字の置換', tmark:'文字の注釈'};
 const HINT = {tsel:'PDF の文字をドラッグで選びます。選んだ後に出る小さな欄から、コピー・強調・下線・取消線。Ctrl+C でもコピーできます。',
-  tmhl:'PDF の文字をなぞると、その文字に強調（マーカー）が付きます。', tmul:'PDF の文字をなぞると下線が付きます。', tmso:'PDF の文字をなぞると取消線が付きます。'};
+  tmhl:'PDF の文字をなぞると、その文字に強調（マーカー）が付きます。', tmul:'PDF の文字をなぞると下線が付きます。', tmso:'PDF の文字をなぞると取消線が付きます。', tmrp:'PDF の文字をなぞり、置き換える文字を入れると、取消線とその上に新しい文字が付きます（Acrobat の「テキストを置換」に相当。元の文字は消しません）。'};
 const rp0 = window.renderProps;
 window.renderProps = function(){
   const r = rp0.apply(this, arguments);
@@ -256,16 +271,94 @@ window.renderProps = function(){
   let a = null; if (S.sel){ const p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
   const kind = a ? a.type : S.tool;
   if (!NAMES[kind]) return r;
-  const h3 = box.querySelector('h3'); if (h3) h3.textContent = (a ? '選択中：' : 'ツール：') + (a ? ({hl:'文字の強調', ul:'文字の下線', so:'文字の取消線'})[a.kind] : NAMES[kind]);
+  const h3 = box.querySelector('h3'); if (h3) h3.textContent = (a ? '選択中：' : 'ツール：') + (a ? ({hl:'文字の強調', ul:'文字の下線', so:'文字の取消線', rp:'文字の置換'})[a.kind] : NAMES[kind]);
   const hint = box.querySelector('.hint'); if (hint && HINT[kind] && !a){ if (hint.firstChild?.nodeType === 3) hint.firstChild.textContent = HINT[kind]; else hint.prepend(HINT[kind]); }
   if (a && a.text){ const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<label>文字</label><span></span>'; d.lastChild.textContent = a.text.length > 80 ? a.text.slice(0, 80) + '…' : a.text; h3?.after(d); }
+  if (a && a.kind === 'rp'){   // 置き換える文字を直す
+    const d = document.createElement('div'); d.className = 'row'; d.style.display = 'block';
+    d.innerHTML = '<label style="display:block;margin-bottom:4px">置き換える文字</label><textarea rows="2" style="width:100%;box-sizing:border-box;font:inherit"></textarea>';
+    const ta = d.querySelector('textarea'); ta.value = a.rep || ''; let pushed = false;
+    ta.addEventListener('input', () => { if (!pushed){ pushUndo(); pushed = true; } a.rep = ta.value; const p = pageById(S.sel.pid); p && renderLayer(p); });
+    ta.addEventListener('change', () => { pushed = false; });
+    (box.querySelector('h3 + .row') || h3)?.after(d);
+  }
   if (!a && TM[kind]) box.querySelectorAll('[data-k]').forEach(i => i.addEventListener('change', saveStyles));
   return r;
 };
 st.textContent += '.pcx-sel{position:absolute;inset:0;pointer-events:none;z-index:6}.pcx-sel i{position:absolute;background:rgba(43,93,155,.28)}' +
   '.pcx-bar{position:absolute;z-index:8;margin-top:6px;display:flex;gap:2px;background:#fff;border:1px solid #D1D5DB;border-radius:8px;padding:3px;box-shadow:0 4px 12px rgba(17,24,39,.12)}' +
   '.pcx-bar button{border:0;background:none;font:inherit;font-size:13px;color:#111827;padding:5px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}.pcx-bar button:hover{background:#E8EEF6;color:#2B5D9B}' +
-  '#viewer.tool-tsel .page,#viewer.tool-tmhl .page,#viewer.tool-tmul .page,#viewer.tool-tmso .page{cursor:text}';
+  '#viewer.tool-tsel .page,#viewer.tool-tmhl .page,#viewer.tool-tmul .page,#viewer.tool-tmso .page,#viewer.tool-tmrp .page{cursor:text}';
+
+// ==================================================================
+// ページのトリミング：囲んだ範囲だけ残す（CropBox）。切り取ったページは新しい PDF（1 つにまとめる）として開き直し、
+// ページの元データを差し替える。書き込みは同じ所に残るよう動かす。iPad から見ても普通のページ（表示だけの扱いは要らない）
+// ==================================================================
+const CROP = {pid:null, r:null, el:null, bar:null};
+function cropClear(){ CROP.el?.remove(); CROP.bar?.remove(); Object.assign(CROP, {pid:null, r:null, el:null, bar:null}); }
+function cropDraw(pel){
+  if (!CROP.el || CROP.el.parentNode !== pel){ CROP.el?.remove(); CROP.el = document.createElement('div'); CROP.el.className = 'pcx-crop'; pel.appendChild(CROP.el); }
+  const W = pel.clientWidth / S.zoom, H = pel.clientHeight / S.zoom, [x0, y0, x1, y1] = CROP.r;
+  Object.assign(CROP.el.style, {left:x0 / W * 100 + '%', top:y0 / H * 100 + '%', width:(x1 - x0) / W * 100 + '%', height:(y1 - y0) / H * 100 + '%'});
+}
+function cropDown(e, p, pel){
+  cropClear();
+  const [x0, y0] = ptFromEvent(e, pel), [W, H] = vis(p), cl = (v, m) => Math.max(0, Math.min(m, v));
+  CROP.pid = p.id;
+  let moved = false;
+  const mv = ev => {
+    const [x, y] = ptFromEvent(ev, pel);
+    if (!moved && Math.hypot(x - x0, y - y0) * S.zoom < 4) return;
+    moved = true;
+    CROP.r = [cl(Math.min(x, x0), W), cl(Math.min(y, y0), H), cl(Math.max(x, x0), W), cl(Math.max(y, y0), H)];
+    cropDraw(pel);
+  };
+  const up = () => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    if (!moved || CROP.r[2] - CROP.r[0] < 10 || CROP.r[3] - CROP.r[1] < 10){ cropClear(); return; }
+    const b = CROP.bar = document.createElement('div'); b.className = 'pcx-bar';
+    const same = S.pages.filter(q => { const [w, h] = vis(q); return Math.abs(w - W) < 1 && Math.abs(h - H) < 1 && q.src !== 'blank'; }).length;
+    b.innerHTML = '<button type="button" data-a="one">このページを切り取る</button>' + (same > 1 ? `<button type="button" data-a="all">同じ大きさの全ページ（${same}）</button>` : '') + '<button type="button" data-a="no">やめる</button>';
+    Object.assign(b.style, {left:CROP.el.style.left, top:`calc(${CROP.el.style.top} + ${CROP.el.style.height})`});
+    b.addEventListener('pointerdown', ev => ev.stopPropagation());
+    b.onclick = async ev => {
+      const k = ev.target.closest('button')?.dataset.a; if (!k) return;
+      const r = CROP.r; cropClear();
+      if (k === 'no') return;
+      const list = k === 'all' ? S.pages.filter(q => { const [w, h] = vis(q); return Math.abs(w - W) < 1 && Math.abs(h - H) < 1 && q.src !== 'blank'; }) : [p];
+      await PCX.crop(list, r);
+    };
+    pel.appendChild(b);
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+PCX.crop = async function(list, r){
+  if (!list.length) return;
+  busy(true);
+  try {
+    const bytes = await call('crop', {items:list.map(p => ({src:p.src, index:p.index ?? 0, rot:p.rot || 0, rect:r}))});
+    const base = (S.fileName || 'page').replace(/\.[^.]+$/, '');
+    const [info] = await uploadFiles([new File([bytes], base + '_トリミング.pdf', {type:'application/pdf'})]);
+    if (!info || !info.pages || info.pages.length !== list.length) throw new Error('切り取ったページを開けませんでした');
+    pushUndo();
+    list.forEach((p, i) => {
+      const pg = info.pages[i];
+      Object.assign(p, {src:pg.src, index:pg.index, rot:0, bw:pg.w, bh:pg.h});
+      p.anns.forEach(a => moveAnn(a, -r[0], -r[1]));
+    });
+    S.dirty = true;
+    renderAll();
+    toast(`${list.length} ページを切り取りました（元に戻す：Ctrl+Z）`);
+  } catch(e){ toast('切り取れませんでした：' + (e.message || e), 5000); }
+  finally { busy(false); }
+};
+PCX.tool({k:'crop', name:'トリミング', title:'ページのトリミング：残す範囲をドラッグで囲む → このページ／同じ大きさの全ページ',
+  icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>', down:cropDown});
+NAMES.crop = 'トリミング';
+HINT.crop = '残す範囲をドラッグで囲み、「このページを切り取る」か「同じ大きさの全ページ」を押します。範囲の外は保存した PDF でも見えなくなります（CropBox。元の内容は PDF の中に残ります）。書き込みは同じ所に残ります。';
+{ const st2 = window.setTool; window.setTool = function(t){ if (t !== 'crop') cropClear(); return st2.apply(this, arguments); }; }
+st.textContent += '.pcx-crop{position:absolute;z-index:6;pointer-events:none;outline:1.5px dashed #2B5D9B;background:rgba(43,93,155,.08)}' +
+  '#viewer.tool-crop .page{cursor:crosshair}';
 
 buildGroup();
 document.body.classList.add('vg-pc');

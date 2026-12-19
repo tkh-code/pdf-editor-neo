@@ -278,8 +278,13 @@ def import_annots(page):
                 q.append([round(rq.x0, 2), round(rq.y0, 2), round(rq.width, 2), round(rq.height, 2)])
             if q:
                 kind = {pymupdf.PDF_ANNOT_HIGHLIGHT: "hl", pymupdf.PDF_ANNOT_UNDERLINE: "ul"}.get(t, "so")
+                content = (a.info or {}).get("content", "")
+                if (a.info or {}).get("subject", "") == "vgn:tmark:rp":
+                    kind = "rp"
                 o = {"type": "tmark", "pc": 1, "kind": kind, "q": q, "color": stroke or ("#ffe600" if kind == "hl" else "#e00000"),
-                     "text": (a.info or {}).get("content", "")}
+                     "text": "" if kind == "rp" else content}
+                if kind == "rp":
+                    o["rep"] = content
                 if kind == "hl":
                     try:
                         op = float(a.opacity if a.opacity is not None and 0 < a.opacity <= 1 else 0.4)
@@ -289,6 +294,11 @@ def import_annots(page):
                 x0 = min(r[0] for r in q); y0 = min(r[1] for r in q)
                 o.update(x=x0, y=y0, w=max(r[0] + r[2] for r in q) - x0, h=max(r[1] + r[3] for r in q) - y0)
                 o["prims"] = tmark_prims(o)
+                if kind == "rp" and o.get("rep"):   # 枠を差し替える文字の分だけ上へ（幅は文字数からの目安。PC で描くと正しく直る）
+                    size = max(6, q[0][3] * 0.8)
+                    o["y"] = q[0][1] - size * 1.25
+                    o["h"] += size * 1.25
+                    o["w"] = max(o["w"], q[0][0] + len(o["rep"]) * size - x0)
                 out.append(o)
             done.append(a)
             continue
@@ -403,6 +413,12 @@ def tmark_prims(o):
     """文字の強調・下線・取消線の見た目（pc.js の KINDS.tmark.prims と同じ式）。"""
     col = o.get("color") or "#ffe600"
     out = []
+    q0 = o["q"][0]
+    if o.get("kind") == "rp" and o.get("rep"):   # 置換：取消線＋差し替える文字を 1 行目の上に
+        size = round(max(6, q0[3] * 0.8), 2)
+        out_t = {"k": "text", "x": q0[0], "y": round(q0[1] - size * 0.25, 2), "text": o["rep"], "size": size, "color": col, "font": "gothic"}
+    else:
+        out_t = None
     for x, y, w, h in o["q"]:
         if o.get("kind") == "hl":
             out.append({"k": "rect", "x": x, "y": y, "w": w, "h": h, "fill": col, "opacity": o.get("opacity", 0.4)})
@@ -410,6 +426,8 @@ def tmark_prims(o):
             lw = max(0.6, h * 0.07)
             yy = y + h * (0.9 if o.get("kind") == "ul" else 0.55)
             out.append({"k": "poly", "pts": [[x, yy], [x + w, yy]], "color": col, "width": lw})
+    if out_t:
+        out.append(out_t)
     return out
 
 
@@ -645,12 +663,13 @@ def add_native(page, a, derot):
     elif t == "tmark":   # 文字の強調・下線・取消線（PC、pc.js）：行ごとの四角を QuadPoints に
         rs = [pymupdf.Rect(x, y, x + w, y + h) * derot for x, y, w, h in a["q"]]
         kind = a.get("kind", "hl")
-        add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "so": page.add_strikeout_annot}[kind]
+        add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot}.get(kind, page.add_strikeout_annot)
         an = add(quads=[r.quad for r in rs])
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0) if kind == "hl" else (1, 0, 0)))
         if kind == "hl" and a.get("opacity") is not None:
             an.set_opacity(float(a["opacity"]))
-        an.set_info(title="PDF編集ソフト", subject="vgn:tmark:" + kind, content=str(a.get("text", "")))
+        # 置換は内容に新しい文字（Acrobat の「テキストを置換」と同じく取消線の注釈に書く）
+        an.set_info(title="PDF編集ソフト", subject="vgn:tmark:" + kind, content=str(a.get("rep" if kind == "rp" else "text", "")))
         an.update()
         return an
     else:
@@ -1135,6 +1154,29 @@ def api_render(q):
 
 def api_spans(q):
     return json.dumps(page_spans(json.loads(q)), ensure_ascii=False)
+
+
+def crop_pages(q):
+    """PC のトリミング（pc.js）：見た目座標の範囲 rect を CropBox にしたページを 1 つの PDF にまとめて返す。
+    ユーザーが足した回転（rot）はページの /Rotate に入れる（切り取った後のページは rot 0 で使う）。"""
+    out = pymupdf.open()
+    for it in q["items"]:
+        out.insert_pdf(SOURCES[it["src"]], from_page=int(it["index"]), to_page=int(it["index"]))
+        p = out[-1]
+        p.set_rotation((p.rotation + int(it.get("rot") or 0)) % 360)
+        x0, y0, x1, y1 = (float(v) for v in it["rect"])
+        r = pymupdf.Rect(x0, y0, x1, y1) * p.derotation_matrix   # 見た目 → 回転前（CropBox の左上が原点）
+        r.normalize()
+        cb = p.cropbox
+        r = pymupdf.Rect(r.x0 + cb.x0, r.y0 + cb.y0, r.x1 + cb.x0, r.y1 + cb.y0) & p.mediabox
+        if r.is_empty:
+            raise ValueError("切り取る範囲がページの外です")
+        p.set_cropbox(r)
+    return out.tobytes(garbage=1, deflate=True)
+
+
+def api_crop(q):
+    return crop_pages(json.loads(q))
 
 
 def api_chars(q):
