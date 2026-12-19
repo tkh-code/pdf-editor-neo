@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lib  # noqa: E402
 
+QUERY = ''
 SAMPLE_MULTI = 'p100.pdf'          # 多ページ
 SAMPLE_BIG = 'a3_landscape.pdf'    # 大きな図面相当（A3 横・線 2 万本）
 IPAD_UA = ('Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
@@ -141,7 +142,8 @@ class Run:
         else:
             pg.cdp = await ctx.new_cdp_session(pg) if c['engine'] != 'webkit' else None
         pg.t_nav = time.perf_counter()
-        await pg.goto(lib.URL + 'index.html' + ('?debug=1' if debug else ''))
+        q = [x for x in (('debug=1' if debug else ''), QUERY) if x]   # --query pc=0 などで条件を足す（pc.js あり・なしの見比べ）
+        await pg.goto(lib.URL + 'index.html' + ('?' + '&'.join(q) if q else ''))
         await pg.wait_for_function("typeof S!=='undefined' && typeof exportPDF==='function' && typeof setZoom==='function'", timeout=120000)
         pg.t_ready = await pg.evaluate('performance.now()')
         return pg
@@ -432,7 +434,10 @@ async def main():
     ap.add_argument('--compare')
     ap.add_argument('--reps', type=int, default=5)
     ap.add_argument('--only', choices=list(COND))
+    ap.add_argument('--query', default='', help='index.html に付ける条件（例 pc=0）')
     a = ap.parse_args()
+    global QUERY
+    QUERY = a.query
     lib.PORT = a.port
     lib.URL = f'http://127.0.0.1:{a.port}/'
     when = datetime.datetime.now().strftime('%y%m%d_%H%M%S')

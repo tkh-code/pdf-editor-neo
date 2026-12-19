@@ -12,6 +12,7 @@ const PCX = window.PCX = {
   KINDS, TOOLS,
   fresh(a){ const K = KINDS[a.type]; if (K) a.prims = K.prims(a); return a; },
   kind(type, def){ KINDS[type] = def; },
+  chars: p => charsOf(p),
   tool(def){ TOOLS.push(def); if (G) addToolBtn(def); },
   menu(label, icon, fn, title){ return addMenu(label, icon, fn, title); },
 };
@@ -87,11 +88,184 @@ window.moveAnn = function(a, dx, dy){ const K = a && a.pc && KINDS[a.type]; if (
 addEventListener('pointerdown', e => {
   const t = TOOLS.find(x => x.k === S.tool); if (!t || !t.down || e.button !== 0) return;
   const pel = e.target.closest && e.target.closest('#pages .page'); if (!pel) return;
-  if (e.target.closest('.ann.sel, .h')) return;   // 選んでいる書き込みのつまみは本体へ
+  if (e.target.closest('.ann.sel, .h, .pcx-bar')) return;   // 選んでいる書き込みのつまみは本体へ、選んだ文字の欄はそのまま
   const p = pageById(pel.dataset.pid); if (!p) return;
   e.stopPropagation(); e.preventDefault();
   t.down(e, p, pel);
 }, true);
+
+// ==================================================================
+// 文字の選択・強調・下線・取消線（テキストレイヤ）
+// ・文字の位置は pdfcore.py の page_chars（PyMuPDF rawdict）。ページごとに 1 回だけ読む
+// ・書き込みは {type:'tmark', pc:1, kind:'hl'|'ul'|'so', q:[[x,y,w,h] 行ごと], x,y,w,h（全体）, color, opacity, text}
+// ・注釈として保存すると Highlight／Underline／StrikeOut 注釈（QuadPoints、subject vgn:tmark:種類）
+// ==================================================================
+const CH = new Map();   // ページの文字：key → Promise<[{x0,y0,x1,y1,c,li}]>
+const chKey = p => `${p.src}|${p.index}|${p.rot}`;
+function charsOf(p){
+  if (p.src === 'blank') return Promise.resolve([]);
+  const k = chKey(p);
+  if (!CH.has(k)) CH.set(k, call('chars', {src:p.src, index:p.index, rot:p.rot}).then(L => {
+    const out = []; L.forEach((ln, li) => ln.forEach(c => out.push({x0:c[0], y0:c[1], x1:c[2], y1:c[3], c:c[4], li}))); return out;
+  }).catch(e => { CH.delete(k); throw e; }));
+  return CH.get(k);
+}
+function nearChar(F, x, y){
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < F.length; i++){
+    const c = F[i];
+    const dx = Math.max(c.x0 - x, 0, x - c.x1), dy = Math.max(c.y0 - y, 0, y - c.y1), d = dx + dy * 3;
+    if (d < bd){ bd = d; best = i; if (d === 0) break; }
+  }
+  return best;
+}
+// 選んだ範囲 → 行ごとの四角と文字列
+function rangeOf(F, i0, i1){
+  const a = Math.min(i0, i1), b = Math.max(i0, i1), q = [], parts = [];
+  let cur = null, li = -1, txt = '';
+  for (let i = a; i <= b; i++){
+    const c = F[i];
+    if (c.li !== li){ if (cur) q.push(cur); if (li >= 0) parts.push(txt); txt = ''; li = c.li; cur = [c.x0, c.y0, c.x1, c.y1]; }
+    else { cur[0] = Math.min(cur[0], c.x0); cur[1] = Math.min(cur[1], c.y0); cur[2] = Math.max(cur[2], c.x1); cur[3] = Math.max(cur[3], c.y1); }
+    txt += c.c;
+  }
+  if (cur){ q.push(cur); parts.push(txt); }
+  return {q: q.map(r => [+r[0].toFixed(2), +r[1].toFixed(2), +(r[2] - r[0]).toFixed(2), +(r[3] - r[1]).toFixed(2)]), text: parts.map(s => s.replace(/\s+$/, '')).join('\n')};
+}
+// 書き込みの形（pdfcore.py の tmark_prims と同じ式）
+PCX.kind('tmark', {
+  prims(a){
+    const col = a.color || '#ffe600';
+    return a.q.map(([x, y, w, h]) => a.kind === 'hl'
+      ? {k:'rect', x, y, w, h, fill:col, opacity:a.opacity ?? .4}
+      : {k:'poly', pts:[[x, y + h * (a.kind === 'ul' ? .9 : .55)], [x + w, y + h * (a.kind === 'ul' ? .9 : .55)]], color:col, width:Math.max(.6, h * .07)});
+  },
+  move(a, dx, dy){ a.x += dx; a.y += dy; a.q = a.q.map(([x, y, w, h]) => [x + dx, y + dy, w, h]); },
+});
+const TM = {tmhl:{kind:'hl', name:'文字の強調'}, tmul:{kind:'ul', name:'文字の下線'}, tmso:{kind:'so', name:'文字の取消線'}};
+S.styles.tsel = null;
+S.styles.tmhl = {color:'#ffe600', opacity:.4};
+S.styles.tmul = {color:'#e00000'};
+S.styles.tmso = {color:'#e00000'};
+try { const sv = JSON.parse(localStorage.getItem('pcx.tm') || '{}'); for (const k in TM) if (sv[k]) Object.assign(S.styles[k], sv[k]); } catch(e){}
+function saveStyles(){ try { localStorage.setItem('pcx.tm', JSON.stringify({tmhl:S.styles.tmhl, tmul:S.styles.tmul, tmso:S.styles.tmso})); } catch(e){} }
+
+function addMark(p, kind, q, text, st){
+  if (!q.length) return null;
+  const x0 = Math.min(...q.map(r => r[0])), y0 = Math.min(...q.map(r => r[1]));
+  const a = {type:'tmark', pc:1, kind, q, text, color:st.color, x:x0, y:y0,
+    w:Math.max(...q.map(r => r[0] + r[2])) - x0, h:Math.max(...q.map(r => r[1] + r[3])) - y0, id:nid()};
+  if (kind === 'hl') a.opacity = st.opacity ?? .4;
+  PCX.fresh(a);
+  pushUndo(); p.anns.push(a);
+  renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
+  return a;
+}
+
+// 選んでいる文字（画面に薄い青で出す）
+const SEL = {pid:null, F:null, i0:-1, i1:-1, el:null, bar:null};
+function selClear(){ SEL.pid = null; SEL.F = null; SEL.el?.remove(); SEL.el = null; SEL.bar?.remove(); SEL.bar = null; }
+function selDraw(pel){
+  const r = rangeOf(SEL.F, SEL.i0, SEL.i1);
+  if (!SEL.el || SEL.el.parentNode !== pel){ SEL.el?.remove(); SEL.el = document.createElement('div'); SEL.el.className = 'pcx-sel'; pel.appendChild(SEL.el); }
+  // 位置は % で持つので、拡大縮小しても描き直さなくてよい
+  const W = pel.clientWidth / S.zoom, H = pel.clientHeight / S.zoom;
+  SEL.el.innerHTML = r.q.map(([x, y, w, h]) => `<i style="left:${x / W * 100}%;top:${y / H * 100}%;width:${w / W * 100}%;height:${h / H * 100}%"></i>`).join('');
+  return r;
+}
+function selText(){ return SEL.F ? rangeOf(SEL.F, SEL.i0, SEL.i1).text : ''; }
+async function copyText(t){
+  try { await navigator.clipboard.writeText(t); }
+  catch(e){ const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  toast(`${t.length} 文字をコピーしました`);
+}
+function selBar(pel, r){
+  SEL.bar?.remove();
+  const b = SEL.bar = document.createElement('div'); b.className = 'pcx-bar';
+  b.innerHTML = '<button type="button" data-a="copy">コピー</button><button type="button" data-a="tmhl">強調</button><button type="button" data-a="tmul">下線</button><button type="button" data-a="tmso">取消線</button>';
+  const last = r.q[r.q.length - 1], W = pel.clientWidth / S.zoom, H = pel.clientHeight / S.zoom;
+  Object.assign(b.style, {left:(last[0] / W * 100) + '%', top:((last[1] + last[3]) / H * 100) + '%'});
+  b.addEventListener('pointerdown', e => e.stopPropagation());
+  b.onclick = e => {
+    const k = e.target.closest('button')?.dataset.a; if (!k) return;
+    if (k === 'copy') copyText(selText());
+    else { const p = pageById(SEL.pid), rr = rangeOf(SEL.F, SEL.i0, SEL.i1); addMark(p, TM[k].kind, rr.q, rr.text, S.styles[k]); selClear(); }
+  };
+  pel.appendChild(b);
+}
+function textDown(e, p, pel, tk){
+  selClear();
+  // 文字を読む前に動き始めても取りこぼさないよう、ポインタはすぐ受け、文字が届いたら最後の位置で選び直す
+  const [x0, y0] = ptFromEvent(e, pel);
+  let F = null, last = [x0, y0], moved = false, isUp = false, dead = false;
+  const show = () => { if (!F || !moved) return; SEL.i1 = nearChar(F, last[0], last[1]); selDraw(pel); };
+  const finish = () => {
+    if (dead) return;
+    if (!moved || !F){ selClear(); return; }
+    show();
+    const r = rangeOf(F, SEL.i0, SEL.i1);
+    if (tk){ addMark(p, TM[tk].kind, r.q, r.text, S.styles[tk]); selClear(); }
+    else selBar(pel, r);
+  };
+  const slow = setTimeout(() => { if (!F && !dead) toast('PDF の文字を読み込んでいます…', 3000); }, 400);
+  charsOf(p).then(L => {
+    clearTimeout(slow);
+    if (!L.length){ dead = true; selClear(); toast('このページには文字がありません（スキャンした PDF は「文字認識」が要ります）', 4000); return; }
+    F = L; Object.assign(SEL, {pid:p.id, F, i0:nearChar(F, x0, y0)}); SEL.i1 = SEL.i0;
+    show(); if (isUp) finish();
+  }, err => { clearTimeout(slow); dead = true; toast('文字を読み込めませんでした：' + err); });
+  const mv = ev => {
+    const [x, y] = ptFromEvent(ev, pel);
+    if (!moved && Math.hypot(x - x0, y - y0) * S.zoom < 3) return;
+    moved = true; last = [x, y]; show();
+  };
+  const up = () => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up);
+    isUp = true; if (F) finish();
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+// 文字の道具を選んだら、見えているページの文字を先に読んでおく
+function preload(){
+  const v = viewer.getBoundingClientRect();
+  pagesEl.querySelectorAll('.page').forEach(el => { const r = el.getBoundingClientRect(); if (r.bottom > v.top - 400 && r.top < v.bottom + 400){ const p = pageById(el.dataset.pid); p && charsOf(p).catch(() => {}); } });
+}
+const IC = {
+  tsel:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 5h9M9.5 5v11"/><path d="M15 9h4M17 9v10M15 19h4"/></svg>',
+  tmhl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="9" fill="currentColor" opacity=".25" stroke="none"/><path d="M7 15l3-8 3 8M8.2 12.5h3.6M15 9v6"/></svg>',
+  tmul:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 4v7a5 5 0 0 0 10 0V4"/><path d="M5 20h14"/></svg>',
+  tmso:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 6.5C15 5 13.6 4.5 12 4.5 9.5 4.5 8 6 8 7.8c0 4 8 2.6 8 7 0 2-1.8 3.7-4.3 3.7-1.8 0-3.3-.7-4.2-2"/><path d="M4 12h16"/></svg>',
+};
+PCX.tool({k:'tsel', name:'文字の選択', icon:IC.tsel, title:'PDF の文字をドラッグで選ぶ → コピー（Ctrl+C）・強調・下線・取消線', down:(e, p, pel) => textDown(e, p, pel, null)});
+for (const k in TM) PCX.tool({k, name:TM[k].name, icon:IC[k], title:TM[k].name + '：PDF の文字をなぞると付く（注釈として保存すると Acrobat などでも文字の注釈）', down:(e, p, pel) => textDown(e, p, pel, k)});
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'c' && SEL.F && SEL.i0 >= 0 && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable){
+    e.preventDefault(); e.stopPropagation(); copyText(selText());
+  } else if (e.key === 'Escape') selClear();
+}, true);
+// 道具を変えたら選んだ文字は外す。右の欄の名前・説明
+const st1 = window.setTool;
+window.setTool = function(t){ if (t !== 'tsel') selClear(); const r = st1.apply(this, arguments); if (t === 'tsel' || TM[t]) preload(); return r; };
+const NAMES = {tsel:'文字の選択', tmhl:'文字の強調', tmul:'文字の下線', tmso:'文字の取消線', tmark:'文字の注釈'};
+const HINT = {tsel:'PDF の文字をドラッグで選びます。選んだ後に出る小さな欄から、コピー・強調・下線・取消線。Ctrl+C でもコピーできます。',
+  tmhl:'PDF の文字をなぞると、その文字に強調（マーカー）が付きます。', tmul:'PDF の文字をなぞると下線が付きます。', tmso:'PDF の文字をなぞると取消線が付きます。'};
+const rp0 = window.renderProps;
+window.renderProps = function(){
+  const r = rp0.apply(this, arguments);
+  const box = $('#props'); if (!box) return r;
+  let a = null; if (S.sel){ const p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
+  const kind = a ? a.type : S.tool;
+  if (!NAMES[kind]) return r;
+  const h3 = box.querySelector('h3'); if (h3) h3.textContent = (a ? '選択中：' : 'ツール：') + (a ? ({hl:'文字の強調', ul:'文字の下線', so:'文字の取消線'})[a.kind] : NAMES[kind]);
+  const hint = box.querySelector('.hint'); if (hint && HINT[kind] && !a){ if (hint.firstChild?.nodeType === 3) hint.firstChild.textContent = HINT[kind]; else hint.prepend(HINT[kind]); }
+  if (a && a.text){ const d = document.createElement('div'); d.className = 'row'; d.innerHTML = '<label>文字</label><span></span>'; d.lastChild.textContent = a.text.length > 80 ? a.text.slice(0, 80) + '…' : a.text; h3?.after(d); }
+  if (!a && TM[kind]) box.querySelectorAll('[data-k]').forEach(i => i.addEventListener('change', saveStyles));
+  return r;
+};
+st.textContent += '.pcx-sel{position:absolute;inset:0;pointer-events:none;z-index:6}.pcx-sel i{position:absolute;background:rgba(43,93,155,.28)}' +
+  '.pcx-bar{position:absolute;z-index:8;margin-top:6px;display:flex;gap:2px;background:#fff;border:1px solid #D1D5DB;border-radius:8px;padding:3px;box-shadow:0 4px 12px rgba(17,24,39,.12)}' +
+  '.pcx-bar button{border:0;background:none;font:inherit;font-size:13px;color:#111827;padding:5px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}.pcx-bar button:hover{background:#E8EEF6;color:#2B5D9B}' +
+  '#viewer.tool-tsel .page,#viewer.tool-tmhl .page,#viewer.tool-tmul .page,#viewer.tool-tmso .page{cursor:text}';
 
 buildGroup();
 document.body.classList.add('vg-pc');

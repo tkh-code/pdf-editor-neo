@@ -49,6 +49,7 @@ const handlers = {
   async image({data}){ return JSON.parse(core.api_image(data)); },
   async render(q){ return toBytes(core.api_render(JSON.stringify(q))); },
   async spans(q){ return JSON.parse(core.api_spans(JSON.stringify(q))); },
+  async chars(q){ return JSON.parse(core.api_chars(JSON.stringify(q))); },   // PC の文字の選択（pc.js）
   async search(q){ return JSON.parse(core.api_search(JSON.stringify(q))); },
   async textin(q){ return core.api_textin(JSON.stringify(q)); },
   async hastext(q){ return JSON.parse(core.api_hastext(JSON.stringify(q))); },

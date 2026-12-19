@@ -31,9 +31,13 @@ async def ipad_page(T, q=''):
 async def run(T):
     # PC（Edge・マウス）
     pg = await T.page()
+    await pg.wait_for_function('!!window.PCX', timeout=20000)   # pc.js は起動の後（load の後）に読む
     s = await pg.evaluate(STATE)
     T.ok(s['pc'] and s['pcx'] and s['res'] == 1, 'PC：pc.js を読み込む', s)
     T.ok(s['grp'], 'PC：道具箱に「PDF 編集」グループが出る', s)
+    t = await pg.evaluate("(()=>{const r=performance.getEntriesByType('resource').find(r=>/\/pc\.js/.test(r.name));const n=performance.getEntriesByType('navigation')[0];return r&&[Math.round(r.startTime),Math.round(n.loadEventEnd||n.loadEventStart)]})()")
+    T.ok(t and t[0] >= t[1] - 1, 'PC：pc.js は起動の後（load の後）に読む（起動の重さは変えない）', t)
+    T.ok(await pg.evaluate("[...document.querySelectorAll('#tbox .tbx-fly [data-tool]')].filter(b=>['tsel','tmhl','tmul','tmso'].includes(b.dataset.tool)).length") == 4, 'PC：「PDF 編集」に文字の選択・強調・下線・取消線')
     T.ok(s['mode'] and '自動' in s['modeTxt'], 'PC：メニューに「PC の機能：自動」', s['modeTxt'])
     await open_pdf(pg, sample('jp_text.pdf'), 3)
     await pg.evaluate(PC_ANN)
@@ -42,11 +46,13 @@ async def run(T):
     T.ok(not pg.errs, 'PC：エラーなし', pg.errs[:3])
     pg2 = await T.page(goto=False)
     await lib.goto_app(pg2, '?pc=0')
+    await pg2.wait_for_load_state('load'); await pg2.wait_for_timeout(500)
     s = await pg2.evaluate(STATE)
     T.ok(not s['pc'] and s['res'] == 0 and not s['grp'], 'PC で ?pc=0：読み込まない', s)
 
     # iPad 相当（WebKit・iPad の UA・タッチ）
     ip = await ipad_page(T)
+    await ip.wait_for_load_state('load'); await ip.wait_for_timeout(500)
     s = await ip.evaluate(STATE)
     T.ok(not s['pc'] and not s['pcx'] and s['res'] == 0, 'iPad：pc.js を読み込まない（読み込む量 +0）', s)
     T.ok(not s['grp'], 'iPad：「PDF 編集」グループは出ない', s)
@@ -66,5 +72,6 @@ async def run(T):
     T.ok(any(a['id'] == 'pcx1' for a in await ip.evaluate('S.pages[0].anns')), 'iPad：データも残る')
     T.ok(not ip.errs, 'iPad：エラーなし', ip.errs[:3])
     ip2 = await ipad_page(T, '?pc=1')
+    await ip2.wait_for_function('!!window.PCX', timeout=20000)
     s = await ip2.evaluate(STATE)
     T.ok(s['pc'] and s['res'] == 1 and s['grp'], 'iPad で ?pc=1（手動で入）：読み込む', s)

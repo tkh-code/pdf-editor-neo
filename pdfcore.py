@@ -175,7 +175,8 @@ def _da(doc, xref):
 
 
 IMPORT_TYPES = {pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE,
-                pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT}
+                pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_HIGHLIGHT,
+                pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT}
 
 
 def _pen_info(doc, xref, subj):
@@ -267,6 +268,30 @@ def import_annots(page):
                     out.append(o)
             done.append(a)
             continue
+        elif t in (pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_STRIKE_OUT) or (
+                t == pymupdf.PDF_ANNOT_HIGHLIGHT and (a.info or {}).get("subject", "").startswith("vgn:tmark")):
+            # 文字の強調・下線・取消線（PC の pc.js で編集、iPad では表示だけ）
+            v = [pymupdf.Point(p) * m for p in (a.vertices or [])]
+            q = []
+            for i in range(0, len(v) - 3, 4):
+                rq = pymupdf.Rect(v[i], v[i]) | v[i + 1] | v[i + 2] | v[i + 3]
+                q.append([round(rq.x0, 2), round(rq.y0, 2), round(rq.width, 2), round(rq.height, 2)])
+            if q:
+                kind = {pymupdf.PDF_ANNOT_HIGHLIGHT: "hl", pymupdf.PDF_ANNOT_UNDERLINE: "ul"}.get(t, "so")
+                o = {"type": "tmark", "pc": 1, "kind": kind, "q": q, "color": stroke or ("#ffe600" if kind == "hl" else "#e00000"),
+                     "text": (a.info or {}).get("content", "")}
+                if kind == "hl":
+                    try:
+                        op = float(a.opacity if a.opacity is not None and 0 < a.opacity <= 1 else 0.4)
+                    except Exception:
+                        op = 0.4
+                    o["opacity"] = round(op, 3)
+                x0 = min(r[0] for r in q); y0 = min(r[1] for r in q)
+                o.update(x=x0, y=y0, w=max(r[0] + r[2] for r in q) - x0, h=max(r[1] + r[3] for r in q) - y0)
+                o["prims"] = tmark_prims(o)
+                out.append(o)
+            done.append(a)
+            continue
         elif t == pymupdf.PDF_ANNOT_HIGHLIGHT:
             v = [pymupdf.Point(p) * m for p in (a.vertices or [])]
             for i in range(0, len(v) - 3, 4):
@@ -347,6 +372,44 @@ def page_spans(q):
                 "font": s0["font"],
                 "base": base.y,
             })
+    return out
+
+
+def page_chars(q):
+    """PC の文字の選択用（pc.js）：見た目座標での行ごとの文字 [x0, y0, x1, y1, 文字]。"""
+    src = q["src"]
+    if src == "blank":
+        return []
+    with rotated(src, q["index"], q.get("rot", 0)) as p:
+        rot_m = p.rotation_matrix
+        d = p.get_text("rawdict", flags=pymupdf.TEXTFLAGS_TEXT)
+    out = []
+    for b in d["blocks"]:
+        for line in b.get("lines", []):
+            cs = []
+            for sp in line["spans"]:
+                for c in sp["chars"]:
+                    r = pymupdf.Rect(c["bbox"]) * rot_m
+                    cs.append([round(r.x0, 2), round(r.y0, 2), round(r.x1, 2), round(r.y1, 2), c["c"]])
+            if cs:
+                out.append(cs)
+    return out
+
+
+TMARK = {"hl": pymupdf.PDF_ANNOT_HIGHLIGHT, "ul": pymupdf.PDF_ANNOT_UNDERLINE, "so": pymupdf.PDF_ANNOT_STRIKE_OUT}
+
+
+def tmark_prims(o):
+    """文字の強調・下線・取消線の見た目（pc.js の KINDS.tmark.prims と同じ式）。"""
+    col = o.get("color") or "#ffe600"
+    out = []
+    for x, y, w, h in o["q"]:
+        if o.get("kind") == "hl":
+            out.append({"k": "rect", "x": x, "y": y, "w": w, "h": h, "fill": col, "opacity": o.get("opacity", 0.4)})
+        else:
+            lw = max(0.6, h * 0.07)
+            yy = y + h * (0.9 if o.get("kind") == "ul" else 0.55)
+            out.append({"k": "poly", "pts": [[x, yy], [x + w, yy]], "color": col, "width": lw})
     return out
 
 
@@ -533,7 +596,7 @@ def dash_ints(a):
 
 
 # 「注釈として保存」で PDF 注釈にする種類（Acrobat・PDF-XChange で後から移動・修正・削除できる）
-NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight"}
+NATIVE = {"text", "note", "rect", "ellipse", "line", "arrow", "ink", "highlight", "tmark"}
 
 
 def add_native(page, a, derot):
@@ -579,6 +642,17 @@ def add_native(page, a, derot):
         r = pymupdf.Rect(a["x"], a["y"], a["x"] + a["w"], a["y"] + a["h"]) * derot
         an = page.add_highlight_annot(r)
         an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0)))
+    elif t == "tmark":   # 文字の強調・下線・取消線（PC、pc.js）：行ごとの四角を QuadPoints に
+        rs = [pymupdf.Rect(x, y, x + w, y + h) * derot for x, y, w, h in a["q"]]
+        kind = a.get("kind", "hl")
+        add = {"hl": page.add_highlight_annot, "ul": page.add_underline_annot, "so": page.add_strikeout_annot}[kind]
+        an = add(quads=[r.quad for r in rs])
+        an.set_colors(stroke=hex2rgb(a.get("color"), (1, 1, 0) if kind == "hl" else (1, 0, 0)))
+        if kind == "hl" and a.get("opacity") is not None:
+            an.set_opacity(float(a["opacity"]))
+        an.set_info(title="PDF編集ソフト", subject="vgn:tmark:" + kind, content=str(a.get("text", "")))
+        an.update()
+        return an
     else:
         return
     pr = a.get("pr") if t == "ink" and a.get("pen") and not a.get("hl") else None
@@ -1061,6 +1135,10 @@ def api_render(q):
 
 def api_spans(q):
     return json.dumps(page_spans(json.loads(q)), ensure_ascii=False)
+
+
+def api_chars(q):
+    return json.dumps(page_chars(json.loads(q)), ensure_ascii=False)
 
 
 def api_fonts(spec):
