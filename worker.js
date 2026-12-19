@@ -49,6 +49,9 @@ const handlers = {
   async image({data}){ return JSON.parse(core.api_image(data)); },
   async render(q){ return toBytes(core.api_render(JSON.stringify(q))); },
   async spans(q){ return JSON.parse(core.api_spans(JSON.stringify(q))); },
+  async summary(q){ await ensureFonts(['BIZUDPGothic-Regular.ttf']); return toBytes(core.api_summary(JSON.stringify(q))); },   // PC の一覧の PDF（pc.js）
+  async xfdfOut({data, name}){ return core.api_xfdf_out(data, name || ''); },   // PC の XFDF（pc.js）
+  async xfdfIn(q){ return JSON.parse(core.api_xfdf_in(JSON.stringify(q))); },
   async crop(q){ return toBytes(core.api_crop(JSON.stringify(q))); },   // PC のトリミング（pc.js）
   async chars(q){ return JSON.parse(core.api_chars(JSON.stringify(q))); },   // PC の文字の選択（pc.js）
   async search(q){ return JSON.parse(core.api_search(JSON.stringify(q))); },

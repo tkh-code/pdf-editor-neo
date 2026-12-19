@@ -1239,6 +1239,254 @@ def api_crop(q):
     return crop_pages(json.loads(q))
 
 
+def summary_pdf(q):
+    """PC の「指摘一覧の PDF」「注釈の一覧の PDF」（pc.js）：A4 縦の表。列は No.・ページ・種類・内容・書いた人・状態。
+    文字は本体と同じ BIZ UDP ゴシック（fonts/、worker が先に読み込む）で、内容は列の幅で折り返す。"""
+    RUN["tag"] = uuid.uuid4().hex[:6]
+    tl = lambda t, sz: text_width(t, "gothic", sz)
+    W, H, M = 595.28, 841.89, 36
+    cols = q.get("cols") or [["No.", 34], ["頁", 30], ["種類", 64], ["内容", 0], ["書いた人", 62], ["状態", 46]]
+    fixed = sum(w for _, w in cols)
+    cols = [[n, w or (W - 2 * M - fixed)] for n, w in cols]
+    size, lh, pad = 9.0, 9.0 * 1.45, 4.0
+    out = pymupdf.open()
+
+    def wrap(text, width):
+        lines = []
+        for para in str(text).split(chr(10)):
+            cur = ""
+            for ch in para:
+                if cur and tl(cur + ch, size) > width:
+                    lines.append(cur)
+                    cur = ""
+                cur += ch
+            lines.append(cur)
+        return lines or [""]
+
+    page, y = None, 0.0
+
+    def new_page():
+        nonlocal page, y
+        page = out.new_page(width=W, height=H)
+        y = M
+        if out.page_count == 1:
+            page.insert_text((M, y + 14), str(q.get("title", "一覧")), fontsize=14, **page_font(page, "gothic"), color=(0.07, 0.09, 0.15))
+            page.insert_text((M, y + 30), str(q.get("sub", "")), fontsize=9, **page_font(page, "gothic"), color=(0.29, 0.33, 0.39))
+            y += 42
+        x = M
+        page.draw_rect(pymupdf.Rect(M, y, W - M, y + lh + 2 * pad), color=None, fill=(0.93, 0.95, 0.97))
+        for n, w in cols:
+            page.insert_text((x + pad, y + pad + size), n, fontsize=size, **page_font(page, "gothic"), color=(0.29, 0.33, 0.39))
+            x += w
+        y += lh + 2 * pad
+
+    new_page()
+    for r in q.get("rows", []):
+        cells = [wrap(v, w - 2 * pad) for v, (_, w) in zip(r["cells"], cols)]
+        h = max(len(c) for c in cells) * lh + 2 * pad
+        if y + h > H - M:
+            new_page()
+        x = M
+        col = (0.55, 0.58, 0.62) if r.get("done") else (0.07, 0.09, 0.15)
+        for c, (_, w) in zip(cells, cols):
+            for i, t in enumerate(c):
+                if t:
+                    page.insert_text((x + pad, y + pad + size + i * lh), t, fontsize=size, **page_font(page, "gothic"), color=col)
+            x += w
+        y += h
+        page.draw_line((M, y), (W - M, y), color=(0.82, 0.84, 0.86), width=0.5)
+    for i, pg in enumerate(out):   # ページ番号
+        t = "%d / %d" % (i + 1, out.page_count)
+        pg.insert_text((W - M - tl(t, 8), H - 18), t, fontsize=8, **page_font(pg, "gothic"), color=(0.29, 0.33, 0.39))
+    try:
+        out.subset_fonts()   # 使った文字だけ埋め込む（全部だと 3MB になる）
+    except Exception:
+        pass
+    return out.tobytes(garbage=3, deflate=True)
+
+
+def api_summary(q):
+    return summary_pdf(json.loads(q))
+
+
+# ---- XFDF（PC の pc.js）：注釈として保存した PDF の注釈 ⇔ XFDF ----
+XFDF_TAG = {pymupdf.PDF_ANNOT_SQUARE: "square", pymupdf.PDF_ANNOT_CIRCLE: "circle", pymupdf.PDF_ANNOT_LINE: "line",
+            pymupdf.PDF_ANNOT_INK: "ink", pymupdf.PDF_ANNOT_FREE_TEXT: "freetext", pymupdf.PDF_ANNOT_HIGHLIGHT: "highlight",
+            pymupdf.PDF_ANNOT_UNDERLINE: "underline", pymupdf.PDF_ANNOT_STRIKE_OUT: "strikeout",
+            pymupdf.PDF_ANNOT_POLYGON: "polygon", pymupdf.PDF_ANNOT_POLY_LINE: "polyline"}
+
+
+def _xe(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _xp(p, m):
+    q = pymupdf.Point(p) * m
+    return "%.2f,%.2f" % (q.x, q.y)
+
+
+def xfdf_from_pdf(data, fname=""):
+    """PDF の注釈を XFDF（Adobe の注釈の書き出し形式）の文字列にする。座標は PDF の座標（左下が原点、回転前）。"""
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">', "<annots>"]
+    for page in doc:
+        im = ~page.transformation_matrix   # PyMuPDF の座標 → PDF の座標
+        for a in page.annots():
+            tag = XFDF_TAG.get(a.type[0])
+            if not tag:
+                continue
+            r = a.rect * im
+            r.normalize()
+            info = a.info or {}
+            cs = a.colors or {}
+            at = {"page": page.number, "rect": "%.2f,%.2f,%.2f,%.2f" % (r.x0, r.y0, r.x1, r.y1),
+                  "name": info.get("id") or uuid.uuid4().hex, "title": info.get("title", ""), "subject": info.get("subject", "")}
+            if cs.get("stroke"):
+                at["color"] = _hex(cs["stroke"])
+            if cs.get("fill"):
+                at["interior-color"] = _hex(cs["fill"])
+            bw = (a.border or {}).get("width")
+            if bw and bw > 0:
+                at["width"] = "%g" % bw
+            if a.opacity is not None and 0 <= a.opacity < 1:
+                at["opacity"] = "%g" % a.opacity
+            child = ""
+            v = a.vertices or []
+            if tag in ("highlight", "underline", "strikeout"):
+                at["coords"] = ",".join(_xp(p, im) for p in v)
+            elif tag == "line" and len(v) >= 2:
+                at["start"] = _xp(v[0], im)
+                at["end"] = _xp(v[-1], im)
+                le = a.line_ends or (0, 0)
+                if le[1]:
+                    at["head"] = "None"
+                    at["tail"] = "OpenArrow"
+            elif tag in ("polygon", "polyline"):
+                child = "<vertices>%s</vertices>" % ";".join(_xp(p, im) for p in v)
+            elif tag == "ink":
+                child = "<inklist>%s</inklist>" % "".join("<gesture>%s</gesture>" % ";".join(_xp(p, im) for p in st) for st in v)
+            if tag == "freetext":
+                size, col = _da(doc, a.xref)
+                at["defaultappearance"] = "%.3f %.3f %.3f rg /Helv %g Tf" % (hex2rgb(col) + (size,))
+            if info.get("content"):
+                child += "<contents>%s</contents>" % _xe(info["content"])
+            attrs = " ".join('%s="%s"' % (k, _xe(val)) for k, val in at.items())
+            out.append("<%s %s>%s</%s>" % (tag, attrs, child, tag))
+    out.append("</annots>")
+    if fname:
+        out.append('<f href="%s"/>' % _xe(fname))
+    out.append("</xfdf>")
+    return "\n".join(out)
+
+
+def _xnum(s):
+    return [float(v) for v in re.split(r"[,;\s]+", (s or "").strip()) if v]
+
+
+def xfdf_to_anns(q):
+    """XFDF を読み、ページごとに書き込み（import_annots と同じ形）にする。q = {xml, pages:[{src, index, rot, w, h}]}。
+    ページの元を一時的に複製して注釈を付け、import_annots で取り込む（開くときと同じ変換）。"""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(q["xml"].encode("utf-8"))
+    ns = lambda t: t.split("}")[-1]
+    ann_el = next((e for e in root.iter() if ns(e.tag) == "annots"), None)
+    if ann_el is None:
+        raise ValueError("XFDF に注釈（annots）がありません")
+    by_page, skipped = {}, {}
+    for e in ann_el:
+        by_page.setdefault(int(e.get("page", "0")), []).append(e)
+    res = {}
+    for pno, els in by_page.items():
+        if pno < 0 or pno >= len(q["pages"]):
+            skipped["ページの外"] = skipped.get("ページの外", 0) + len(els)
+            continue
+        pg = q["pages"][pno]
+        tmp = pymupdf.open()
+        if pg["src"] == "blank":
+            page = tmp.new_page(width=float(pg.get("w", 595)), height=float(pg.get("h", 842)))
+        else:
+            tmp.insert_pdf(SOURCES[pg["src"]], from_page=int(pg["index"]), to_page=int(pg["index"]), annots=False)
+            page = tmp[0]
+        page.set_rotation((page.rotation + int(pg.get("rot") or 0)) % 360)
+        tm = page.transformation_matrix   # PDF の座標 → PyMuPDF の座標
+
+        def P(x, y):
+            return pymupdf.Point(x, y) * tm
+
+        for e in els:
+            tag = ns(e.tag)
+            try:
+                rr = _xnum(e.get("rect"))
+                rect = pymupdf.Rect(P(rr[0], rr[1]), P(rr[2], rr[3])) if len(rr) == 4 else None
+                if rect:
+                    rect.normalize()
+                col = hex2rgb(e.get("color"), (1, 0, 0))
+                fill = hex2rgb(e.get("interior-color")) if e.get("interior-color") else None
+                w = float(e.get("width") or 1)
+                cont = "".join((c.text or "") for c in e if ns(c.tag) == "contents")
+                if tag in ("square", "circle"):
+                    a = page.add_rect_annot(rect) if tag == "square" else page.add_circle_annot(rect)
+                    a.set_colors(stroke=col, fill=fill)
+                    a.set_border(width=w)
+                elif tag == "line":
+                    a = page.add_line_annot(P(*_xnum(e.get("start"))), P(*_xnum(e.get("end"))))
+                    if e.get("tail", "None") != "None" or e.get("head", "None") != "None":
+                        a.set_line_ends(pymupdf.PDF_ANNOT_LE_NONE, pymupdf.PDF_ANNOT_LE_OPEN_ARROW)
+                    a.set_colors(stroke=col)
+                    a.set_border(width=w)
+                elif tag == "ink":
+                    gs = []
+                    for g in e.iter():
+                        if ns(g.tag) == "gesture":
+                            n = _xnum(g.text)
+                            gs.append([tuple(P(n[i], n[i + 1])) for i in range(0, len(n) - 1, 2)])
+                    a = page.add_ink_annot([g for g in gs if len(g) >= 2])
+                    a.set_colors(stroke=col)
+                    a.set_border(width=w)
+                elif tag in ("highlight", "underline", "strikeout"):
+                    n = _xnum(e.get("coords"))
+                    quads = [pymupdf.Quad(P(n[i], n[i + 1]), P(n[i + 2], n[i + 3]), P(n[i + 4], n[i + 5]), P(n[i + 6], n[i + 7]))
+                             for i in range(0, len(n) - 7, 8)]
+                    add = {"highlight": page.add_highlight_annot, "underline": page.add_underline_annot}.get(tag, page.add_strikeout_annot)
+                    a = add(quads=quads)
+                    a.set_colors(stroke=col)
+                elif tag in ("polygon", "polyline"):
+                    n = _xnum("".join((c.text or "") for c in e if ns(c.tag) == "vertices"))
+                    pts = [P(n[i], n[i + 1]) for i in range(0, len(n) - 1, 2)]
+                    a = page.add_polygon_annot(pts) if tag == "polygon" else page.add_polyline_annot(pts)
+                    a.set_colors(stroke=col, fill=fill)
+                    a.set_border(width=w)
+                elif tag == "freetext":
+                    da = e.get("defaultappearance", "")
+                    m = re.search(r"([\d.]+)\s+Tf", da)
+                    size = float(m.group(1)) if m else 12
+                    m = re.search(r"([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg", da)
+                    tc = tuple(float(x) for x in m.groups()) if m else (0, 0, 0)
+                    a = page.add_freetext_annot(rect, cont, fontsize=size, fontname="japan", text_color=tc, rotate=page.rotation)
+                else:
+                    skipped[tag] = skipped.get(tag, 0) + 1
+                    continue
+                if e.get("opacity"):
+                    a.set_opacity(float(e.get("opacity")))
+                a.set_info(title=e.get("title", ""), subject=e.get("subject", ""), content=cont)
+                a.update()
+                if tag in ("square", "circle") and len(rr) == 4:   # XFDF の rect は線の太さ込み。付け直すと太るので /Rect を XFDF のとおりに戻す
+                    page.parent.xref_set_key(a.xref, "Rect", "[%g %g %g %g]" % (min(rr[0], rr[2]), min(rr[1], rr[3]), max(rr[0], rr[2]), max(rr[1], rr[3])))
+            except Exception as ex:   # 読めない 1 件は飛ばして数える
+                k = tag + "（" + type(ex).__name__ + "）"
+                skipped[k] = skipped.get(k, 0) + 1
+        res[pno] = import_annots(page)
+    return {"pages": {str(k): v for k, v in res.items()}, "skipped": skipped}
+
+
+def api_xfdf_out(data, fname):
+    return xfdf_from_pdf(_bytes(data), fname)
+
+
+def api_xfdf_in(q):
+    return json.dumps(xfdf_to_anns(json.loads(q)), ensure_ascii=False)
+
+
 def api_chars(q):
     return json.dumps(page_chars(json.loads(q)), ensure_ascii=False)
 

@@ -463,6 +463,146 @@ const PSH = 'クリックで頂点を置き、ダブルクリックか Enter で
 Object.assign(HINT, {psperim:'周長を測ります。' + PSH + '縮尺は距離・面積と同じ（距離・面積の道具の右の欄で直せます）。', psline:'折れ線を描きます。' + PSH, psgon:'多角形を描きます。' + PSH + '塗りは右の欄で。'});
 st.textContent += '.pcx-ps{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible}#viewer.tool-psperim .page,#viewer.tool-psline .page,#viewer.tool-psgon .page{cursor:crosshair}';
 
+// ==================================================================
+// 指摘一覧・注釈の一覧を PDF に（PDF-XChange の「注釈の一覧」に相当。A4 縦の表、pdfcore.py summary_pdf）
+// ==================================================================
+const TYPE_JA = {issue:'指摘', text:'文字', note:'付箋', callout:'引出線', stamp:'スタンプ', dateseal:'日付印', dim:'距離', area:'面積', angle:'角度',
+  rect:'四角', ellipse:'楕円', line:'線', arrow:'矢印', cloud:'雲マーク', highlight:'マーカー', ink:'手書き', image:'画像', edittext:'文字修正', whiteout:'白塗り', redact:'墨消し'};
+function annRow(a, page){
+  let kind = KN[a.type]?.[a.kind] || TYPE_JA[a.type] || a.type, text = '';
+  if (a.type === 'issue') text = a.text || '';
+  else if (a.type === 'tmark') text = a.kind === 'rp' ? `「${a.text || ''}」→「${a.rep || ''}」` : (a.text || '');
+  else if (a.type === 'pshape') text = a.label || '';
+  else if (['dim', 'area', 'angle'].includes(a.type)) text = measureLabel(a).text;
+  else if (a.text != null) text = String(a.text);
+  if (a.type === 'ink' && a.hl) kind = '蛍光ペン';
+  return {cells:[a.type === 'issue' ? String(a.n || '') : '', String(page), kind, text, a.by || '', a.type === 'issue' ? (a.done ? '対応済' : '未対応') : ''], done:!!a.done, y:a.y ?? (a.points ? a.points[0][1] : 0) ?? 0, x:a.x ?? 0};
+}
+async function summaryPDF(issuesOnly){
+  if (!S.pages.length) return toast('先に PDF を開いてください');
+  let rows;
+  if (issuesOnly){
+    const only = $('#isOpenOnly')?.checked;
+    rows = allIssues().filter(o => !only || !o.a.done).map(o => annRow(o.a, o.page));
+  } else {
+    rows = [];
+    S.pages.forEach((p, i) => p.anns.filter(a => !(a.type === 'ink' && !a.hl) && a.type !== 'tape').map(a => annRow(a, i + 1))
+      .sort((m, n) => m.y - n.y || m.x - n.x).forEach(r => rows.push(r)));
+    rows.forEach((r, i) => { if (!r.cells[0]) r.cells[0] = String(i + 1); });
+  }
+  if (!rows.length) return toast(issuesOnly ? '指摘はまだありません' : '書き込みはまだありません');
+  const name = String(S.fileName || '資料').replace(/\.pdf$/i, ''), d = new Date();
+  const ymd = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+  const title = (issuesOnly ? '指摘一覧　' : '注釈の一覧　') + name;
+  const sub = issuesOnly ? `全 ${rows.length} 件・未対応 ${rows.filter(r => !r.done).length} 件　${ymd}` : `全 ${rows.length} 件　${ymd}`;
+  busy(true);
+  let bytes;
+  try { bytes = await call('summary', {title, sub, rows:rows.map(r => ({cells:r.cells, done:r.done}))}); }
+  catch(e){ busy(false); return toast('一覧を作れませんでした：' + (e.message || e), 5000); }
+  busy(false);
+  PCX.lastSummary = bytes;   // 試験用
+  await saveBlob(name + (issuesOnly ? '_指摘一覧.pdf' : '_注釈一覧.pdf'), async () => new Blob([bytes], {type:'application/pdf'}), {description:'PDF', accept:{'application/pdf':['.pdf']}});
+}
+PCX.summaryPDF = summaryPDF;
+{ const btns = $('#dIssues .btns'), csv = $('#isCsv');
+  if (btns && csv){ const b = document.createElement('button'); b.type = 'button'; b.id = 'isPdf'; b.textContent = 'PDF に書き出す'; b.title = '指摘の一覧を A4 の表の PDF にします（「未対応だけ表示」が入なら未対応だけ）'; b.onclick = () => summaryPDF(true); csv.after(b); } }
+PCX.menu('注釈の一覧（PDF）', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/><path d="M9 11h6M9 15h6M9 19h4"/></svg>', () => summaryPDF(false), 'すべての書き込み（手書きを除く）を、ページ・種類・内容の表の PDF にします');
+
+// ==================================================================
+// XFDF の書き出し・読み込み（Acrobat・PDF-XChange と注釈だけをやりとりする）
+// ・書き出し：「注釈として保存」と同じ PDF を作り、その注釈を XFDF に（pdfcore.py xfdf_from_pdf）
+//   注釈にならない書き込み（雲マーク・指摘番号・距離など、PDF に平らに描くもの）は入らないので数を知らせる
+// ・読み込み：XFDF の注釈をページの複製に付けて、開くときと同じ取り込みで書き込みにする（xfdf_to_anns）。page は 0 始まりのページ順
+// ==================================================================
+const XF_NATIVE = new Set(['text', 'note', 'rect', 'ellipse', 'line', 'arrow', 'ink', 'highlight', 'tmark', 'pshape']);   // pdfcore.py NATIVE
+async function xfdfOut(){
+  if (!S.pages.length) return toast('先に PDF を開いてください');
+  const all = S.pages.flatMap(p => p.anns), flat = all.filter(a => !XF_NATIVE.has(a.type) && a.type !== 'tape').length;
+  if (!all.length) return toast('書き込みはまだありません');
+  busy(true);
+  let xml;
+  try {
+    const bl = await exportPDF(S.pages, {annotMode:'annot'});
+    xml = await call('xfdfOut', {data:new Uint8Array(await bl.arrayBuffer()), name:S.fileName || ''});
+  } catch(e){ busy(false); return toast('XFDF を作れませんでした：' + (e.message || e), 5000); }
+  busy(false);
+  PCX.lastXfdf = xml;   // 試験用
+  const name = String(S.fileName || '資料').replace(/\.pdf$/i, '') + '.xfdf';
+  await saveBlob(name, async () => new Blob([xml], {type:'application/vnd.adobe.xfdf'}), {description:'XFDF（注釈）', accept:{'application/vnd.adobe.xfdf':['.xfdf']}});
+  if (flat) toast(`XFDF に入らない書き込みが ${flat} 件あります（雲マーク・指摘番号・距離など、PDF に平らに描くもの）`, 6000);
+}
+async function xfdfIn(text){
+  if (!S.pages.length) return toast('先に PDF を開いてから、XFDF を読み込んでください');
+  busy(true);
+  let r;
+  try { r = await call('xfdfIn', {xml:text, pages:S.pages.map(p => ({src:p.src, index:p.index ?? 0, rot:p.rot || 0, w:p.bw, h:p.bh}))}); }
+  catch(e){ busy(false); return toast('XFDF を読めませんでした：' + (e.message || e), 6000); }
+  busy(false);
+  let n = 0;
+  const ent = Object.entries(r.pages || {});
+  if (ent.some(([, L]) => L.length)) pushUndo();
+  ent.forEach(([i, L]) => { const p = S.pages[+i]; if (!p) return; L.forEach(a => { p.anns.push({...a, id:nid()}); n++; }); });
+  S.dirty = S.dirty || n > 0;
+  renderAll();
+  const sk = Object.entries(r.skipped || {}).map(([k, v]) => `${k} ${v} 件`).join('・');
+  toast(`XFDF から ${n} 件の書き込みを入れました` + (sk ? `（読めなかったもの：${sk}）` : ''), sk ? 7000 : 3500);
+  return {n, skipped:r.skipped};
+}
+PCX.xfdfOut = xfdfOut; PCX.xfdfIn = xfdfIn;
+const XFI = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13l2 2-2 2M13 17h3"/></svg>';
+PCX.menu('XFDF に書き出す', XFI, xfdfOut, '書き込みを XFDF（Acrobat・PDF-XChange の注釈の形式）で書き出します');
+PCX.menu('XFDF を読み込む', XFI, () => {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.xfdf,.xml,application/vnd.adobe.xfdf';
+  i.onchange = async () => { const f = i.files[0]; if (f) xfdfIn(await f.text()); };
+  i.click();
+}, 'XFDF（Acrobat・PDF-XChange で書き出した注釈）を、いま開いている PDF に書き込みとして入れます');
+
+// ==================================================================
+// 墨消し（PC だけ）：囲んだ範囲・選んだ文字を黒く塗り、保存するときにその範囲の文字・画像・図形を PDF から本当に消す
+// ・書き込みは本体の {type:'redact'}（pdfcore.py が apply_redactions で消す）に pc:1 を付けたもの（iPad では表示だけ）
+// ・保存するまでは黒い四角を置いただけ（元に戻せる）。保存した PDF では元に戻せない
+// ==================================================================
+function addRedacts(p, rects){
+  if (!rects.length) return;
+  pushUndo();
+  const made = rects.map(([x, y, w, h]) => ({id:nid(), type:'redact', pc:1, x:+x.toFixed(2), y:+y.toFixed(2), w:+w.toFixed(2), h:+h.toFixed(2), fill:S.styles.pcredact.fill}));
+  p.anns.push(...made);
+  S.dirty = true;
+  renderLayer(p); renderProps(); renderThumbBadge(p); updateButtons();
+  if (!localStorage.getItem('pcx.redactSeen')){ try { localStorage.setItem('pcx.redactSeen', '1'); } catch(e){} toast('墨消しは保存するときに、黒い範囲の文字・画像・図形を PDF から消します（保存した PDF では元に戻せません）', 7000); }
+  return made;
+}
+S.styles.pcredact = {fill:'#000000'};
+function redactDown(e, p, pel){
+  const [x0, y0] = ptFromEvent(e, pel), [W, H] = vis(p), cl = (v, m) => Math.max(0, Math.min(m, v));
+  const g = document.createElement('div'); g.className = 'pcx-crop'; g.style.background = 'rgba(17,24,39,.45)'; pel.appendChild(g);
+  let r = null;
+  const mv = ev => {
+    const [x, y] = ptFromEvent(ev, pel);
+    r = [cl(Math.min(x, x0), W), cl(Math.min(y, y0), H), cl(Math.max(x, x0), W), cl(Math.max(y, y0), H)];
+    const PW = pel.clientWidth / S.zoom, PH = pel.clientHeight / S.zoom;
+    Object.assign(g.style, {left:r[0] / PW * 100 + '%', top:r[1] / PH * 100 + '%', width:(r[2] - r[0]) / PW * 100 + '%', height:(r[3] - r[1]) / PH * 100 + '%'});
+  };
+  const up = () => {
+    removeEventListener('pointermove', mv); removeEventListener('pointerup', up); g.remove();
+    if (r && r[2] - r[0] >= 2 && r[3] - r[1] >= 2) addRedacts(p, [[r[0], r[1], r[2] - r[0], r[3] - r[1]]]);
+  };
+  addEventListener('pointermove', mv); addEventListener('pointerup', up);
+}
+PCX.tool({k:'pcredact', name:'墨消し', title:'墨消し：範囲を囲むと黒く塗り、保存するときにその範囲の文字・画像・図形を PDF から消します（文字の選択の欄からも）',
+  icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="9" width="18" height="7" fill="currentColor"/><path d="M3 5h8M3 20h12"/></svg>', down:redactDown});
+NAMES.pcredact = '墨消し';
+HINT.pcredact = '範囲をドラッグで囲むと黒く塗ります。保存するとき（平らに保存・注釈として保存のどちらも）に、その範囲の文字・画像・図形を PDF から消します。保存するまでは元に戻せます。文字だけ消すときは「文字の選択」で選んで欄の「墨消し」。';
+{ // 文字の選択の欄に「墨消し」を足す
+  const sb0 = selBar;
+  selBar = function(pel, r){
+    sb0(pel, r);
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.a = 'redact'; b.textContent = '墨消し';
+    b.onclick = ev => { ev.stopPropagation(); const p = pageById(SEL.pid), rr = rangeOf(SEL.F, SEL.i0, SEL.i1); addRedacts(p, rr.q.map(([x, y, w, h]) => [x - .5, y - .5, w + 1, h + 1])); selClear(); };
+    SEL.bar?.appendChild(b);
+  };
+}
+
 buildGroup();
 document.body.classList.add('vg-pc');
 })();
