@@ -457,17 +457,18 @@ def draw_prims(page, a, derot):
         col = hex2rgb(q["color"]) if q.get("color") else None
         fill = hex2rgb(q["fill"]) if q.get("fill") else None
         w = float(q.get("width", 1) or 1)
+        op = float(q["opacity"]) if q.get("opacity") is not None else 1   # PC の書き込み（文字の強調など）は半透明
         if k == "poly":
             pts = [pymupdf.Point(x, y) * derot for x, y in q["pts"]]
             if len(pts) >= 2:
                 page.draw_polyline(pts, color=col, fill=fill, width=w, closePath=bool(q.get("close")),
-                                   lineCap=1, lineJoin=1)
+                                   lineCap=1, lineJoin=1, stroke_opacity=op, fill_opacity=op)
         elif k == "circle":
             page.draw_circle(pymupdf.Point(q["cx"], q["cy"]) * derot, float(q["r"]), color=col, fill=fill,
                              width=w if col else 0)
         elif k == "rect":
             r = pymupdf.Rect(q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"]) * derot
-            page.draw_rect(r, color=col, fill=fill, width=w)
+            page.draw_rect(r, color=col, fill=fill, width=w, stroke_opacity=op, fill_opacity=op)
         elif k == "text":
             text = str(q.get("text", ""))
             if not text:

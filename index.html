@@ -6,13 +6,13 @@
 (function(){var P='neo:',S=Storage.prototype,g=S.getItem,s=S.setItem,r=S.removeItem;
 S.getItem=function(k){return g.call(this,P+k)};S.setItem=function(k,v){return s.call(this,P+k,v)};S.removeItem=function(k){return r.call(this,P+k)};
 var F=IDBFactory.prototype,o=F.open,d=F.deleteDatabase;F.open=function(n,v){return v===undefined?o.call(this,'neo-'+n):o.call(this,'neo-'+n,v)};F.deleteDatabase=function(n){return d.call(this,'neo-'+n)};})();</script>
-<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n1"><\/script>');</script>
+<script>if (/[?&]debug=1(&|$)/.test(location.search)) document.write('<script src="debug.js?v=20261219n2"><\/script>');</script>
 <title>very goodnote neo — PDF 書き込み・PC と iPad で同時編集</title>
 <link rel="icon" href="favicon.ico?v=pp2"><link rel="apple-touch-icon" href="icon_192.png?v=pp2">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="very goodnote neo"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="notebook.css?v=20261219n1">
+<link rel="stylesheet" href="notebook.css?v=20261219n2">
 <style>
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"PE Gothic";src:url(fonts/BIZUDPGothic-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
@@ -195,7 +195,7 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 #dwSetup summary{cursor:pointer;color:var(--sel)}
 #dwSetup ol{margin:6px 0 0;padding-left:20px;line-height:1.7}
 </style>
-<link rel="stylesheet" href="app.css?v=20261219n1">
+<link rel="stylesheet" href="app.css?v=20261219n2">
 </head>
 <body>
 <div id="app">
@@ -438,8 +438,8 @@ dialog .r button{padding:4px 10px;border-radius:5px;border:1px solid var(--line)
 
 <script>
 'use strict';
-const APP_VER = '20261219n1';
-const APP_INFO = {ver:'neo v1.1.0', date:'2026-12-19 14:26'};   // 公開のたびにバージョンと更新日時を上げる
+const APP_VER = '20261219n2';
+const APP_INFO = {ver:'neo v1.1.1', date:'2026-12-19 16:30'};   // 公開のたびにバージョンと更新日時を上げる
 // ボタン・パネルの大きさ（端末ごと）。PC は既定で少し小さく
 (function(){ const def = matchMedia('(pointer:coarse)').matches ? '1' : '0.85';
   const set = v => { document.documentElement.style.setProperty('--ui', v); try{ localStorage.setItem('margin.ui', v); }catch(e){} };
@@ -1340,9 +1340,11 @@ function arrowHead(a){
 function layerLazy(el){ if (el._near) return false; el._ldirty = true; return true; }
 // 書き込み 1 つの要素を作る（renderLayer と、書き足した 1 本だけを足す近道で使う）
 function annEl(p, a, z, ik){
+  if (a.pc && window.PCX) PCX.fresh(a);   // PC だけの書き込み（pc.js）：形を作り直す
   const b = annBox(a);
   const d = document.createElement('div');
   d.className = 'ann ' + a.type + (S.sel && S.sel.aid === a.id ? ' sel' : '');
+  if (a.pc && !window.PCX) d.style.pointerEvents = 'none';   // PC で入れた新しい種類は、pc.js の無い端末（iPad）では表示だけ
   d.dataset.aid = a.id; d.dataset.pid = p.id;
   if (a.by){ d.title = '書いた人：' + a.by; if (S.byColor) d.style.filter = `drop-shadow(0 0 1.5px ${authorColor(a.by)}) drop-shadow(0 0 1.5px ${authorColor(a.by)})`; }
   Object.assign(d.style, {left:b.x*z+'px', top:b.y*z+'px', width:b.w*z+'px', height:b.h*z+'px'});
@@ -1412,6 +1414,7 @@ function annEl(p, a, z, ik){
       Object.assign(d.style, {border:`${a.width*z}px solid ${a.color}`, background:a.fill || 'transparent', borderRadius: a.type==='ellipse' ? '50%' : '0'});
       break;
     case 'image': { const im = new Image(); im.src = imageURLs[a.img] || ''; d.appendChild(im); break; }
+    default: if (a.prims) d.innerHTML = `<svg viewBox="${b.x} ${b.y} ${b.w} ${b.h}" preserveAspectRatio="none">${primsSVG(a.prims)}</svg>`; break;
     case 'line': case 'arrow': case 'ink': {
       let inner;
       if (a.type === 'ink'){ inner = inkSVG(a); if (a.hl && !a.stack) d.classList.add('hlflat'); }
@@ -1430,7 +1433,7 @@ function annEl(p, a, z, ik){
     } else if (a.type === 'line' || a.type === 'arrow' || a.type === 'dim'){
       for (const k of ['1','2']){ const h = document.createElement('div'); h.className = 'h pt'; h.dataset.h = 'p'+k;
         h.style.left = (a['x'+k]-b.x)*z+'px'; h.style.top = (a['y'+k]-b.y)*z+'px'; d.appendChild(h); }
-    } else if (!['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
+    } else if (!a.pc && !['text','edittext','ink','note','area','angle','issue'].includes(a.type)){
       const h = document.createElement('div'); h.className = 'h se'; h.dataset.h = 'se'; d.appendChild(h);
     }
   }
@@ -1782,6 +1785,16 @@ function primsOf(a){
     P.push({k:'text', x: inf.lx, y: inf.ly, text: fmtDeg(inf.deg), size: a.size || 9, color: a.color, font: 'gothic', anchor: 'middle'});
   }
   return P;
+}
+function primsSVG(P){
+  return P.map(q => {
+    const st = `stroke="${q.color || 'none'}" stroke-width="${q.width || 1}" fill="${q.fill || 'none'}"${q.opacity != null ? ` opacity="${q.opacity}"` : ''}`;
+    if (q.k === 'poly') return `<polyline points="${ptsAttr(q.pts)}" ${st} stroke-linecap="round" stroke-linejoin="round"${q.close ? ' data-c="1"' : ''}/>`.replace('<polyline', q.close ? '<polygon' : '<polyline');
+    if (q.k === 'rect') return `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" ${st}/>`;
+    if (q.k === 'circle') return `<circle cx="${q.cx}" cy="${q.cy}" r="${q.r}" ${st}/>`;
+    if (q.k === 'text'){ const f = FONTS[q.font] || FONTS.gothic; return `<text x="${q.x}" y="${q.y}" font-size="${q.size}" fill="${q.color}" font-family="${f.css.replace(/"/g, "'")}" font-weight="${f.weight}"${q.anchor === 'middle' ? ' text-anchor="middle"' : ''}>${String(q.text).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c])}</text>`; }
+    return '';
+  }).join('');
 }
 const fmtDeg = v => v.toFixed(1) + '°';
 const PRIM_TYPES = new Set(['cloud', 'callout', 'issue', 'angle']);
@@ -2799,6 +2812,7 @@ async function exportSpec(pages, opts){
       if (a.type === 'text' || a.type === 'note'){ const m = measureText(a.text || ' ', a.font, a.size); o.bw = m.w; o.bh = m.h; }
       if (a.type === 'dim' || a.type === 'area'){ const lb = measureLabel(a); o.label = lb.text; o.lx = lb.x; o.ly = lb.y; }
       if (PRIM_TYPES.has(a.type)) o.prims = primsOf(a);
+      else if (a.pc && window.PCX) PCX.fresh(o);
       return o;
     })})), options: opts};
 }
@@ -3462,16 +3476,33 @@ setTool('select'); updateButtons();
 
 setTimeout(() => fontReady('gothic'), 3000);   // 4.5MB あるので、起動の邪魔をしないよう後で読む（使う直前にも読む）
 </script>
-<script src="notebook.js?v=20261219n1"></script>
-<script src="sync.js?v=20261219n1"></script>
-<script src="support.js?v=20261219n1"></script>
-<script src="extras.js?v=20261219n1"></script>
-<script src="cloud.js?v=20261219n1"></script>
-<script src="bake.js?v=20261219n1"></script>
-<script src="detail.js?v=20261219n1"></script>
-<script src="pgview.js?v=20261219n1"></script>
-<script src="toolbox.js?v=20261219n1"></script>
-<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n1"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
+<script src="notebook.js?v=20261219n2"></script>
+<script src="sync.js?v=20261219n2"></script>
+<script src="support.js?v=20261219n2"></script>
+<script src="extras.js?v=20261219n2"></script>
+<script src="cloud.js?v=20261219n2"></script>
+<script src="bake.js?v=20261219n2"></script>
+<script src="detail.js?v=20261219n2"></script>
+<script src="pgview.js?v=20261219n2"></script>
+<script src="toolbox.js?v=20261219n2"></script>
+<script>/* PC だけの機能（pc.js）：PC と判定したとき、または「メニュー＞表示＞PC の機能」を入にしたときだけ読み込む。iPad では読み込まない */
+(function(){
+  var K = 'vgn.pcmode', m = 'auto'; try { m = localStorage.getItem(K) || 'auto'; } catch(e){}
+  var q = location.search.match(/[?&]pc=([01])(&|$)/); if (q) m = q[1] === '1' ? 'on' : 'off';
+  var ua = navigator.userAgent, touchOnly = /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || matchMedia('(pointer: coarse)').matches;
+  window.VGN_PC = m === 'on' || (m === 'auto' && !touchOnly);
+  if (window.VGN_PC) document.write('<script src="pc.js?v=20261219n2"><\/script>');
+  var sec = document.querySelector('#moreMenu #bPanels'); sec = sec && sec.parentNode; if (!sec) return;
+  var b = document.createElement('button'); b.className = 'tb'; b.id = 'bPcMode'; b.type = 'button';
+  var NAME = {auto:'自動', on:'入', off:'切'}, NEXT = {auto:'on', on:'off', off:'auto'};
+  var show = function(){ b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">PC の機能：' + NAME[m] + (m === 'auto' ? (window.VGN_PC ? '（入）' : '（切）') : '') + '</span>'; };
+  b.title = 'PDF 編集の道具（PC 向け）を出すか。自動：マウスの PC では入、iPad では切。押すたびに 自動→入→切';
+  b.onclick = function(){ m = NEXT[m]; try { localStorage.setItem(K, m); } catch(e){} show();
+    var on = m === 'on' || (m === 'auto' && !touchOnly);
+    if (on !== !!window.VGN_PC) toast((on ? 'PC の機能を入れます' : 'PC の機能を外します') + '。開き直すと切り替わります', 4000); };
+  show(); sec.appendChild(b);
+})();</script>
+<script>if (window.VGN_HOST >= 2 && window.chrome && chrome.webview) document.write('<script src="winapp.js?v=20261219n2"><\/script>');   // Windows アプリ（exe 2 版以降）とのつなぎ
 // 古い Windows アプリ（exe 1 版：自分では新しくならない）には、1 日 1 回だけ入れ直しの案内を出す
 else if (window.chrome && chrome.webview && !window.VGN_HOST && window === top) setTimeout(() => { try {
   const k = 'vgn.oldexe.' + new Date().toISOString().slice(0, 10); if (localStorage.getItem(k)) return; localStorage.setItem(k, '1');
