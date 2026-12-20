@@ -726,6 +726,43 @@ PCX.tocMore = tocMore;
 }
 
 
+// ==================================================================
+// 文書のプロパティ（優先 B）：題名・作成者・サブタイトル・キーワード。保存した PDF の文書情報（pdfcore.py は options.meta を書く）
+// ・先頭のページに p.docMeta として持つ（自動保存・同時編集でも残る）。書き出すときは書き出すページ、無ければ全ページで最初に見つかったもの
+// ==================================================================
+const META_F = [['title', '題名'], ['author', '作成者'], ['subject', 'サブタイトル'], ['keywords', 'キーワード']];
+function docMetaOf(pages){ const p = (pages || S.pages).find(q => q.docMeta); return p ? p.docMeta : null; }
+function openMeta(){
+  if (!S.pages.length) return toast('先に PDF を開いてください');
+  let dlg = $('#pcxMeta');
+  if (!dlg){
+    dlg = document.createElement('dialog'); dlg.id = 'pcxMeta';
+    dlg.innerHTML = '<form method="dialog"><h2>文書のプロパティ</h2>' + META_F.map(([k, l]) => `<div class="r"><label style="min-width:7em">${l}</label><input type="text" data-m="${k}" style="flex:1"></div>`).join('') +
+      '<p class="note2">保存した PDF の文書情報（Acrobat の「文書のプロパティ」の概要）に入ります。空の欄は元の PDF の値のままです。</p>' +
+      '<div class="btns"><button type="button" class="ok" data-save>決める</button><button value="cancel">やめる</button></div></form>';
+    document.body.appendChild(dlg);
+    dlg.querySelector('[data-save]').onclick = () => {
+      const m = {}; dlg.querySelectorAll('[data-m]').forEach(i => { const v = i.value.trim(); if (v) m[i.dataset.m] = v; });
+      pushUndo(); S.pages.forEach(p => delete p.docMeta); if (Object.keys(m).length) S.pages[0].docMeta = m;
+      S.dirty = true; updateButtons(); dlg.close(); toast('文書のプロパティを決めました（保存すると PDF に入ります）');
+    };
+  }
+  const m = docMetaOf() || {};
+  dlg.querySelectorAll('[data-m]').forEach(i => { i.value = m[i.dataset.m] || ''; });
+  if (!m.title) dlg.querySelector('[data-m=title]').placeholder = String(S.fileName || '').replace(/\.pdf$/i, '');
+  dlg.showModal();
+}
+PCX.openMeta = openMeta;
+{ const es1 = window.exportSpec;
+  window.exportSpec = async function(pages){
+    const spec = await es1.apply(this, arguments);
+    // 一部だけ書き出すときも文書の情報は同じ
+    const m = docMetaOf(pages) || docMetaOf(S.pages); if (m){ spec.options = spec.options || {}; spec.options.meta = {...(spec.options.meta || {}), ...m}; }
+    return spec;
+  }; }
+PCX.menu('文書のプロパティ', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 16h4"/><circle cx="16" cy="17" r="0.5"/></svg>', openMeta, '題名・作成者・サブタイトル・キーワード（保存した PDF の文書情報）');
+
+
 buildGroup();
 armDown();
 document.body.classList.add('vg-pc');
