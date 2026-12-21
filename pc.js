@@ -984,6 +984,79 @@ PCX.ruler = setRuler; PCX.grid = setGrid; PCX.guides = () => gLoad(); PCX.rulerS
 RG.bR = PCX.menu('定規', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h18v8H3z"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/></svg>', () => setRuler(!RG.ruler), '定規（mm、見ているページの左上が 0）を出す・消す。定規から引き出すとガイド');
 RG.bG = PCX.menu('方眼', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16M15 4v16"/></svg>', () => setGrid(!RG.grid), '10mm の方眼（細線 5mm）を出す・消す（画面だけ）');
 try { if (localStorage.getItem('pcx.ruler')) setRuler(true); if (localStorage.getItem('pcx.grid')) setGrid(true); } catch(e){}
+// ==================================================================
+// 書式の登録（優先 B）：道具の色・太さ・線種・大きさなどを登録し、右の欄から 1 回で呼び出す（端末に残す localStorage pcx.fav）
+// ・道具を選んでいるとき：その道具の既定に当てる（S.styles と今ある保存先：notebook.js の ink・hlpen・shapes・texts、pc.js の pcx.tm・pcx.ps）
+// ・書き込みを選んでいるとき：その書き込みに当てる（元に戻せる、変更ありに、PC の種類は形を作り直す）
+// ・道具ごとに最大 8 件。横並びの小さな色見本、× で消す
+// ==================================================================
+const FAV_F = ['color', 'width', 'dash', 'fill', 'opacity', 'size', 'font'];
+const FAV_T = new Set(['ink', 'hlpen', 'rect', 'ellipse', 'line', 'arrow', 'cloud', 'text', 'callout', 'tmhl', 'tmul', 'tmso', 'psperim', 'psline', 'psgon']);
+const FAV_MAX = 8, NBK = 'pdfedit.nb.';
+function favKind(a){
+  if (!a) return FAV_T.has(S.tool) ? S.tool : null;
+  if (a.type === 'ink') return a.tape ? null : a.hl ? 'hlpen' : 'ink';
+  if (a.type === 'tmark') return {hl:'tmhl', ul:'tmul', so:'tmso'}[a.kind] || null;
+  if (a.type === 'pshape') return {perim:'psperim', pline:'psline', pgon:'psgon'}[a.kind] || null;
+  return FAV_T.has(a.type) ? a.type : null;
+}
+function favLoad(){ try { return JSON.parse(localStorage.getItem('pcx.fav') || '{}'); } catch(e){ return {}; } }
+function favSave(F){ try { localStorage.setItem('pcx.fav', JSON.stringify(F)); } catch(e){} }
+function favPick(src, k){
+  const o = {}, base = S.styles[k] || {};
+  for (const f of FAV_F) if (f in base && src[f] !== undefined) o[f] = src[f];
+  return o;
+}
+// 今ある保存先にも書く（再読み込みしても道具の既定が同じ）
+function favPersist(k, v){
+  const rw = (key, fn) => { try { const o = JSON.parse(localStorage.getItem(key) || '{}') || {}; fn(o); localStorage.setItem(key, JSON.stringify(o)); } catch(e){} };
+  if (k === 'ink' || k === 'hlpen') rw(NBK + k, o => Object.assign(o, v));
+  else if (['rect', 'ellipse', 'line', 'arrow', 'cloud'].includes(k)) rw(NBK + 'shapes', o => { o[k] = {...(o[k] || {}), ...v}; });
+  else if (k === 'text' || k === 'callout') rw(NBK + 'texts', o => { o[k] = {...(o[k] || {}), ...v}; });
+  else if (k.startsWith('tm')) rw('pcx.tm', o => { o[k] = {...(o[k] || {}), ...v}; });
+  else if (k.startsWith('ps')) rw('pcx.ps', o => { o[k] = {...(o[k] || {}), ...v}; });
+}
+function favApply(k, v){
+  let a = null, p = null;
+  if (S.sel){ p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
+  if (a && favKind(a) === k){
+    pushUndo();
+    for (const f in v) if (f in a || f === 'dash' || f === 'fill') a[f] = v[f];
+    if (a.type === 'callout' && typeof fitStamp === 'function'){ fitStamp(a); a.w = Math.max(a.w, a.size * 3); }
+    if (a.pc) PCX.fresh(a);
+    S.dirty = true; renderLayer(p); renderProps(); updateButtons();
+    return;
+  }
+  Object.assign(S.styles[k], v); favPersist(k, v); renderProps();
+}
+function favSwatch(v){
+  const c = v.color || v.fill || '#111827', w = Math.max(1, Math.min(6, v.size ? 2 : (v.width || 2)));
+  return `<i style="display:inline-block;width:14px;height:14px;border-radius:2px;vertical-align:-3px;background:${c};${v.opacity != null ? `opacity:${Math.max(.3, v.opacity)};` : ''}"></i>` +
+    `<span>${v.size ? v.size + 'pt' : (v.width != null ? v.width + 'pt' : '')}${v.dash && v.dash !== 'solid' ? ' ' + ((typeof DASH_NAMES !== 'undefined' && DASH_NAMES.find(([k]) => k === v.dash)?.[1]) || v.dash) : ''}</span>`;
+}
+function favRow(box){
+  let a = null; if (S.sel){ const p = pageById(S.sel.pid); a = p?.anns.find(x => x.id === S.sel.aid); }
+  const k = favKind(a); if (!k || !S.styles[k]) return;
+  const F = favLoad(), L = F[k] || [];
+  const d = document.createElement('div'); d.className = 'pcx-fav';
+  d.innerHTML = `<div class="row"><label>登録した書式</label><button type="button" class="tb" data-fadd ${L.length >= FAV_MAX ? 'disabled' : ''} title="今の色・太さなどを登録（最大 ${FAV_MAX} 件）">書式を登録</button></div>` +
+    `<div class="pcx-favl">${L.map((v, i) => `<span class="pcx-favi"><button type="button" data-fi="${i}" title="${a ? 'この書き込みに当てる' : 'この道具の既定にする'}">${favSwatch(v)}</button><button type="button" class="x" data-fx="${i}" title="消す">×</button></span>`).join('')}</div>`;
+  d.querySelector('[data-fadd]').onclick = () => {
+    const F2 = favLoad(), L2 = F2[k] || (F2[k] = []);
+    if (L2.length >= FAV_MAX) return toast(`登録できるのは ${FAV_MAX} 件までです（× で消してから）`);
+    L2.push(favPick(a || S.styles[k], k)); favSave(F2); renderProps();
+  };
+  d.querySelectorAll('[data-fi]').forEach(b => b.onclick = () => { const v = favLoad()[k]?.[+b.dataset.fi]; if (v) favApply(k, v); });
+  d.querySelectorAll('[data-fx]').forEach(b => b.onclick = () => { const F2 = favLoad(); (F2[k] || []).splice(+b.dataset.fx, 1); if (!F2[k].length) delete F2[k]; favSave(F2); renderProps(); });
+  const hint = box.querySelector('.hint'); if (hint) hint.before(d); else box.appendChild(d);
+}
+st.textContent += '.pcx-fav{margin-top:8px}.pcx-favl{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}' +
+  '.pcx-favi{display:inline-flex;align-items:center;border:1px solid #D1D5DB;border-radius:4px;background:#fff}' +
+  '.pcx-favi button{border:0;background:none;padding:3px 5px;font:11px/1.2 system-ui,sans-serif;color:#111827;cursor:pointer;display:inline-flex;gap:4px;align-items:center}' +
+  '.pcx-favi button:hover{color:#2B5D9B}.pcx-favi .x{color:#4B5563;padding:3px 5px 3px 2px}';
+{ const rp1 = window.renderProps;
+  window.renderProps = function(){ const r = rp1.apply(this, arguments); const box = $('#props'); if (box) favRow(box); return r; }; }
+PCX.fav = {load:favLoad, apply:favApply};
 
 
 buildGroup();
