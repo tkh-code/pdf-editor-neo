@@ -793,6 +793,37 @@ function openBg(){
 }
 PCX.openBg = openBg;
 PCX.menu('背景…', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="1" fill="currentColor" opacity=".2"/><rect x="4" y="3" width="16" height="18" rx="1"/></svg>', openBg, 'ページの紙の色を変える（白い所に色を付ける。保存した PDF にも入る）');
+// ==================================================================
+// グレースケールで保存（優先 B）：色の付いた PDF を、文字・線は PDF のまま灰色にして「名前_グレー.pdf」で保存する
+// ・worker の 1 回の呼び出し（gray）で、平らにした PDF を作る→灰色にする（pdfgray.py、初めて使うときだけ読む）→バイト列を返す
+// ・開いている資料は変えない（S.dirty も変えない）。パスワード・透かし・用紙の設定は付けない
+// ・グラデーション・特色など書き換えない色が残ったら知らせる
+// ==================================================================
+async function grayPDF(){
+  if (!S.pages.length) return toast('先に PDF を開いてください');
+  if (S.pages.length > 300 && !confirm(`${S.pages.length} ページあります。灰色にするのに時間とメモリがかかります。続けますか？`)) return;
+  const name = String(S.fileName || '資料').replace(/\.pdf$/i, '') + '_グレー.pdf';
+  let r = null;
+  const t0 = performance.now();
+  let saved;
+  try {
+    saved = await saveBlob(name, async () => {
+      busy(true);
+      try {
+        const spec = await exportSpec(S.pages, {annotMode:'flat', paper:'', watermark:null, compress:true, password:''});
+        r = await call('gray', spec);
+        return new Blob([r.data], {type:'application/pdf'});
+      } finally { busy(false); }
+    });
+  } catch(e){ busy(false); return toast('グレースケールで保存できませんでした：' + (e.message || e), 6000); }
+  PCX.lastGray = r && {data:r.data, info:r.info, ms:Math.round(performance.now() - t0)};   // 試験用
+  if (!saved) return;
+  const cp = r.info.color_pages || [];
+  if (cp.length) toast(`保存しました：${saved}。色が残った所があります（グラデーション・特色など）：${cp.slice(0, 10).join('・')}${cp.length > 10 ? ' ほか' : ''} ページ`, 8000);
+  else toast('グレースケールで保存しました：' + saved + '（パスワード・透かしが要るときは、開き直して保存で付けます）', 5000);
+}
+PCX.grayPDF = grayPDF;
+PCX.menu('グレースケールで保存', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" opacity=".35"/></svg>', grayPDF, '色を灰色にした PDF を「名前_グレー.pdf」で保存します（文字・線は PDF のまま。開いている資料は変えません）');
 
 
 buildGroup();

@@ -7,7 +7,7 @@ importScripts(PYODIDE + 'pyodide.js');
 const base = new URL('./', self.location.href).href;
 const loadedFonts = new Set();
 const srcFiles = {};   // 読み込んだファイルの仮想パス（閉じるときに消す）
-let core, nFile = 0;
+let core, nFile = 0, grayMod = null;
 
 const ready = (async () => {
   const py = await loadPyodide({indexURL: PYODIDE});
@@ -75,6 +75,22 @@ const handlers = {
     const data = core.py.FS.readFile(path);
     core.py.FS.unlink(path);
     return data;
+  },
+  // PC のグレースケールで保存（pc.js）：平らにした PDF を作る→灰色にする（pdfgray.py、初めて使うときだけ読む）を 1 回の呼び出しで
+  async gray(spec){
+    const s = JSON.stringify(spec);
+    await ensureFonts(JSON.parse(core.api_fonts(s)));
+    if (!grayMod){
+      const src = await (await fetch(base + 'pdfgray.py?' + Date.now(), {cache: 'no-store'})).text();
+      core.py.FS.writeFile('/home/pyodide/pdfgray.py', src);
+      grayMod = core.py.pyimport('pdfgray');
+    }
+    const path = `/out/g${Date.now()}.pdf`;
+    core.api_export_file(s, path);
+    try {
+      const info = JSON.parse(grayMod.gray_file(path));
+      return {data: core.py.FS.readFile(path), info};
+    } finally { try { core.py.FS.unlink(path); } catch(e){} }
   },
   async raster(q){ return toBytes(core.api_raster(JSON.stringify(q))); },
   async text({src}){ return core.api_text(src); },
