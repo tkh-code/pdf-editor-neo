@@ -497,7 +497,7 @@ async function summaryPDF(issuesOnly){
     rows = allIssues().filter(o => !only || !o.a.done).map(o => annRow(o.a, o.page));
   } else {
     rows = [];
-    S.pages.forEach((p, i) => p.anns.filter(a => !(a.type === 'ink' && !a.hl) && a.type !== 'tape').map(a => annRow(a, i + 1))
+    S.pages.forEach((p, i) => p.anns.filter(a => !(a.type === 'ink' && !a.hl) && a.type !== 'tape' && a.type !== 'pbg').map(a => annRow(a, i + 1))
       .sort((m, n) => m.y - n.y || m.x - n.x).forEach(r => rows.push(r)));
     rows.forEach((r, i) => { if (!r.cells[0]) r.cells[0] = String(i + 1); });
   }
@@ -528,7 +528,7 @@ PCX.menu('注釈の一覧（PDF）', '<svg viewBox="0 0 24 24" fill="none" strok
 const XF_NATIVE = new Set(['text', 'note', 'rect', 'ellipse', 'line', 'arrow', 'ink', 'highlight', 'tmark', 'pshape']);   // pdfcore.py NATIVE
 async function xfdfOut(){
   if (!S.pages.length) return toast('先に PDF を開いてください');
-  const all = S.pages.flatMap(p => p.anns), flat = all.filter(a => !XF_NATIVE.has(a.type) && a.type !== 'tape').length;
+  const all = S.pages.flatMap(p => p.anns), flat = all.filter(a => !XF_NATIVE.has(a.type) && a.type !== 'tape' && a.type !== 'pbg').length;
   if (!all.length) return toast('書き込みはまだありません');
   busy(true);
   let xml;
@@ -761,6 +761,38 @@ PCX.openMeta = openMeta;
     return spec;
   }; }
 PCX.menu('文書のプロパティ', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 16h4"/><circle cx="16" cy="17" r="0.5"/></svg>', openMeta, '題名・作成者・サブタイトル・キーワード（保存した PDF の文書情報）');
+// ==================================================================
+// 背景（優先 B）：ページの紙の色を変える。メニューの「背景…」で色とページ（見ているページ／すべて）を選ぶ
+// ・書き込みは {type:'pbg', pc:1, x:0, y:0, w, h, fill}（1 ページに 1 つ、付け直すと置き換え）。prims は持たない（回転してもずれない）
+// ・画面は index.html の annEl がページ全体に背景色で描き、app.css の mix-blend-mode:multiply で中身の上に乗算で重ねる（選べない）
+// ・保存は pdfcore.py の draw_pbg：墨消しの後、ページ全体に /BM /Multiply で重ねる（白い所だけ色が付く。スキャンでも見える）
+// ==================================================================
+function openBg(){
+  if (!S.pages.length) return toast('先に PDF を開いてください');
+  let dlg = $('#pcxBg');
+  if (!dlg){
+    dlg = document.createElement('dialog'); dlg.id = 'pcxBg';
+    dlg.innerHTML = '<form method="dialog"><h2>背景</h2><div class="r"><label style="min-width:5em">色</label><input type="color" data-c value="#fff8e1"></div>' +
+      '<div class="r"><label style="min-width:5em">ページ</label><label><input type="radio" name="pbgp" value="cur" checked> 見ているページ</label><label><input type="radio" name="pbgp" value="all"> すべてのページ</label></div>' +
+      '<p class="note2">紙の白い所に色を付けます（文字・図・スキャンの画像はそのまま見えます）。保存した PDF にも平らに入り、開き直すと書き込みには戻りません。</p>' +
+      '<div class="btns"><button type="button" class="ok" data-set>付ける</button><button type="button" data-del>外す</button><button value="cancel">やめる</button></div></form>';
+    document.body.appendChild(dlg);
+    const pagesOf = () => dlg.querySelector('[name=pbgp]:checked').value === 'all' ? S.pages : [pageById(S.cur) || S.pages[0]];
+    dlg.querySelector('[data-set]').onclick = () => {
+      const col = dlg.querySelector('[data-c]').value; pushUndo();
+      pagesOf().forEach(p => { p.anns = p.anns.filter(a => a.type !== 'pbg'); const [w, h] = vis(p); p.anns.unshift({id:nid(), type:'pbg', pc:1, x:0, y:0, w, h, fill:col}); });
+      S.dirty = true; renderAll(); dlg.close();
+    };
+    dlg.querySelector('[data-del]').onclick = () => {
+      const ps = pagesOf().filter(p => p.anns.some(a => a.type === 'pbg')); dlg.close();
+      if (!ps.length) return toast('背景は付いていません');
+      pushUndo(); ps.forEach(p => { p.anns = p.anns.filter(a => a.type !== 'pbg'); }); S.dirty = true; renderAll();
+    };
+  }
+  dlg.showModal();
+}
+PCX.openBg = openBg;
+PCX.menu('背景…', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="1" fill="currentColor" opacity=".2"/><rect x="4" y="3" width="16" height="18" rx="1"/></svg>', openBg, 'ページの紙の色を変える（白い所に色を付ける。保存した PDF にも入る）');
 
 
 buildGroup();

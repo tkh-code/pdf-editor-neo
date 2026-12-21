@@ -888,6 +888,20 @@ def group_flat(anns):
     return out
 
 
+def draw_pbg(page, a, derot):
+    """背景（PC）：ページ全体に乗算（/BM /Multiply）で色を重ねる。白い所だけ色が付き、文字・線・画像はそのまま見える。"""
+    sh = page.new_shape()
+    sh.draw_rect(page.rect * derot)
+    sh.finish(color=None, fill=hex2rgb(a.get("fill"), (1, 1, 1)), fill_opacity=0.99991)   # この不透明度の ExtGState を乗算に書き換える
+    sh.commit()
+    doc = page.parent
+    kind, val = doc.xref_get_key(page.xref, "Resources")
+    if kind == "xref":
+        doc.xref_set_key(int(val.split()[0]), "ExtGState/fitzca9999", "<</CA 1/ca 1/BM/Multiply>>")
+    else:
+        doc.xref_set_key(page.xref, "Resources/ExtGState/fitzca9999", "<</CA 1/ca 1/BM/Multiply>>")
+
+
 def apply_annotations(page, anns, native=False):
     derot = page.derotation_matrix
     anns = [a for a in anns if a.get("type") != "plink"]   # リンク（PC）は全ページを入れた後に add_links で付ける
@@ -918,7 +932,12 @@ def apply_annotations(page, anns, native=False):
         page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                               graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     for a in anns:
+        if a["type"] == "pbg":
+            draw_pbg(page, a, derot)   # 背景（PC）：墨消しの後、ほかの書き込みの下に、乗算で中身の上へ重ねる
+    for a in anns:
         t = a["type"]
+        if t == "pbg":
+            continue
         if t == "flatgroup":
             draw_flat_group(page, a["items"], derot)
             continue

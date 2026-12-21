@@ -1077,7 +1077,7 @@ function inPoly(x, y, poly){
   return c;
 }
 function lassoHit(a, poly, bb){
-  if (a.pc && !window.PCX) return false;   // PC で入れた新しい種類は iPad では表示だけ
+  if ((a.pc && !window.PCX) || a.type === 'pbg') return false;   // PC で入れた新しい種類は iPad では表示だけ。背景は選ばない
   if (bb){ const b = annBox(a); if (b.x > bb[2] || b.y > bb[3] || b.x + b.w < bb[0] || b.y + b.h < bb[1]) return false; }   // 囲みの外の線は点を調べない
   if ((a.type === 'ink' || a.type === 'area') && a.points.length){
     const n = a.points.filter(q => inPoly(q[0], q[1], poly)).length; return n >= a.points.length * 0.5;
