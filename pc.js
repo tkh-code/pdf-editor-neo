@@ -824,6 +824,166 @@ async function grayPDF(){
 }
 PCX.grayPDF = grayPDF;
 PCX.menu('グレースケールで保存', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" opacity=".35"/></svg>', grayPDF, '色を灰色にした PDF を「名前_グレー.pdf」で保存します（文字・線は PDF のまま。開いている資料は変えません）');
+// ==================================================================
+// 定規・方眼・ガイド（優先 B）：画面だけ（PDF・同時編集・元に戻す・変更ありには入れない）
+// ・定規：viewer の上と左の端に 18px の帯を重ねる。0 は見ているページ（S.cur）の見た目の左上、目盛りは紙の上の mm
+//   スクロール・拡大のときだけ requestAnimationFrame で 1 コマ 1 回描き直す（入のときだけ受け口を付ける）
+// ・方眼：各ページに 10mm（細線 5mm）の線を SVG で重ねる（canvas を増やさない。拡大しても viewBox で合う）
+// ・ガイド：定規から引き出すと縦・横の線。ページ id ごとの位置（見た目の pt）を端末だけに持つ（localStorage pcx.guides.<資料>）
+//   線をつまんで動かす、定規へ戻すと消える。回転・トリミングしたページのガイドは消す
+// ==================================================================
+const MM = 72 / 25.4, RW = 18, GC = '#2B5D9B';
+const RG = {ruler:false, grid:false, raf:0, top:null, left:null, corner:null, bR:null, bG:null};
+st.textContent += `.pcx-rul{position:fixed;z-index:40;background:#F8F9FA;color:#4B5563;font:10px/1 system-ui,sans-serif;overflow:hidden;user-select:none;touch-action:none}` +
+  `.pcx-rul.t{cursor:row-resize;border-bottom:1px solid #D1D5DB}.pcx-rul.l{cursor:col-resize;border-right:1px solid #D1D5DB}.pcx-rul.c{cursor:default;border-right:1px solid #D1D5DB;border-bottom:1px solid #D1D5DB}` +
+  `.pcx-rul svg{position:absolute;left:0;top:0;overflow:visible}` +
+  `.pcx-grid,.pcx-gds{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:3}` +
+  `.pcx-gl{position:absolute;pointer-events:auto}.pcx-gl.gh{left:0;right:0;height:7px;margin-top:-3px;cursor:row-resize}.pcx-gl.gv{top:0;bottom:0;width:7px;margin-left:-3px;cursor:col-resize}` +
+  `.pcx-gl::after{content:'';position:absolute;background:${GC}}.pcx-gl.gh::after{left:0;right:0;top:3px;height:1px}.pcx-gl.gv::after{top:0;bottom:0;left:3px;width:1px}` +
+  `.pcx-gtmp{position:fixed;z-index:41;background:${GC};pointer-events:none}` +
+  `body.nb-view .pcx-gl{pointer-events:none}#moreMenu .mm-sec[data-sec=pcedit] .tb.on{background:#E8EEF6;color:#2B5D9B}`;
+function curPage(){ return pageById(S.cur) || S.pages[0]; }
+
+// ---- 定規 ----
+function rulerDraw(){
+  RG.raf = 0;
+  if (!RG.ruler) return;
+  const vr = viewer.getBoundingClientRect(), cw = viewer.clientWidth, ch = viewer.clientHeight;
+  Object.assign(RG.top.style, {left:vr.left + 'px', top:vr.top + 'px', width:cw + 'px', height:RW + 'px'});
+  Object.assign(RG.left.style, {left:vr.left + 'px', top:vr.top + 'px', width:RW + 'px', height:ch + 'px'});
+  Object.assign(RG.corner.style, {left:vr.left + 'px', top:vr.top + 'px', width:RW + 'px', height:RW + 'px'});
+  const p = curPage(), pel = p && pageEl(p.id);
+  if (!pel){ RG.top.innerHTML = RG.left.innerHTML = ''; return; }
+  const r = pel.getBoundingClientRect(), [W] = vis(p), pxmm = r.width / W * MM;   // 画面の px／紙の mm（なめらかな拡大の途中も合う）
+  RG.top.dataset.ox = r.left - vr.left; RG.left.dataset.oy = r.top - vr.top; RG.top.dataset.pxmm = pxmm;
+  RG.top.innerHTML = ticks(r.left - vr.left, cw, pxmm, false);
+  RG.left.innerHTML = ticks(r.top - vr.top, ch, pxmm, true);
+}
+function ticks(o, len, pxmm, vert){
+  const step = pxmm >= 4 ? 1 : pxmm * 5 >= 4 ? 5 : 10, lab = pxmm * 10 >= 28 ? 10 : pxmm * 50 >= 28 ? 50 : 100;
+  let d = '', t = '';
+  for (let mm = Math.ceil(-o / pxmm / step) * step; o + mm * pxmm <= len; mm += step){
+    const x = Math.round(o + mm * pxmm) + 0.5, L = mm % 10 === 0 ? 9 : mm % 5 === 0 ? 6 : 3;
+    d += vert ? `M${RW - L} ${x}H${RW}` : `M${x} ${RW - L}V${RW}`;
+    if (mm % lab === 0) t += vert ? `<text x="12" y="${x - 2}" transform="rotate(-90 12 ${x - 2})">${mm}</text>` : `<text x="${x + 2}" y="9">${mm}</text>`;
+  }
+  return `<svg width="${vert ? RW : len}" height="${vert ? len : RW}"><path d="${d}" stroke="#4B5563" stroke-width="1"/><g fill="#4B5563">${t}</g></svg>`;
+}
+const rulerSoon = () => { if (RG.ruler && !RG.raf) RG.raf = requestAnimationFrame(rulerDraw); };
+function setRuler(on){
+  if (on === RG.ruler) return;
+  RG.ruler = on;
+  if (on){
+    RG.top = document.createElement('div'); RG.top.className = 'pcx-rul t'; RG.top.title = '下へ引き出すと横のガイド';
+    RG.left = document.createElement('div'); RG.left.className = 'pcx-rul l'; RG.left.title = '右へ引き出すと縦のガイド';
+    RG.corner = document.createElement('div'); RG.corner.className = 'pcx-rul c'; RG.corner.title = '単位：mm（見ているページの左上が 0）';
+    document.body.append(RG.top, RG.left, RG.corner);
+    RG.top.addEventListener('pointerdown', e => guideDrag(e, 'h', null));
+    RG.left.addEventListener('pointerdown', e => guideDrag(e, 'v', null));
+    viewer.addEventListener('scroll', rulerSoon, {passive:true});
+    viewer.addEventListener('wheel', rulerSoon, {passive:true});
+    addEventListener('resize', rulerSoon);
+    rulerDraw();
+  } else {
+    cancelAnimationFrame(RG.raf); RG.raf = 0;
+    viewer.removeEventListener('scroll', rulerSoon); viewer.removeEventListener('wheel', rulerSoon); removeEventListener('resize', rulerSoon);
+    RG.top.remove(); RG.left.remove(); RG.corner.remove(); RG.top = RG.left = RG.corner = null;
+  }
+  guidesAll();
+  if (RG.bR) RG.bR.classList.toggle('on', on);
+  try { localStorage.setItem('pcx.ruler', on ? '1' : ''); } catch(e){}
+}
+
+// ---- 方眼 ----
+function gridSVG(p){
+  const [W, H] = vis(p), s5 = 5 * MM;
+  let thin = '', thick = '';
+  for (let i = 1; i * s5 < W; i++){ const x = (i * s5).toFixed(3); if (i % 2) thin += `M${x} 0V${H}`; else thick += `M${x} 0V${H}`; }
+  for (let i = 1; i * s5 < H; i++){ const y = (i * s5).toFixed(3); if (i % 2) thin += `M0 ${y}H${W}`; else thick += `M0 ${y}H${W}`; }
+  return `<svg class="pcx-grid" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${thin}" stroke="rgba(43,93,155,.16)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"/><path d="${thick}" stroke="rgba(43,93,155,.38)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"/></svg>`;
+}
+function gridAll(){
+  pagesEl.querySelectorAll('.page').forEach(el => {
+    el.querySelector(':scope > .pcx-grid')?.remove();
+    const p = RG.grid && pageById(el.dataset.pid);
+    if (p) el.insertAdjacentHTML('beforeend', gridSVG(p));
+  });
+}
+function setGrid(on){
+  if (on === RG.grid) return;
+  RG.grid = on; gridAll();
+  if (RG.bG) RG.bG.classList.toggle('on', on);
+  try { localStorage.setItem('pcx.grid', on ? '1' : ''); } catch(e){}
+}
+
+// ---- ガイド（端末だけ） ----
+const gKey = () => 'pcx.guides.' + String(S.fileName || '').replace(/\.pdf$/i, '');
+function gLoad(){ try { return JSON.parse(localStorage.getItem(gKey()) || '{}'); } catch(e){ return {}; } }
+function gSave(G){ try { if (Object.keys(G).length) localStorage.setItem(gKey(), JSON.stringify(G)); else localStorage.removeItem(gKey()); } catch(e){} }
+// ページのガイド。id で探し、無ければ同じ順番・同じ向き・同じ大きさのページ（開き直してページの id が変わったとき）
+function gOf(G, p, i){
+  const [W, H] = vis(p), same = g => g && g.rot === (p.rot || 0) && Math.abs(g.pw - W) < 0.5 && Math.abs(g.ph - H) < 0.5;
+  const g = G[p.id] || Object.values(G).find(x => x.i === i);
+  if (!g) return null;
+  if (!same(g)){ return 'drop'; }
+  return g;
+}
+function guidesAll(){
+  pagesEl.querySelectorAll('.page > .pcx-gds').forEach(x => x.remove());
+  if (!RG.ruler || !S.pages.length) return;
+  const G = gLoad(); let changed = false;
+  S.pages.forEach((p, i) => {
+    const g = gOf(G, p, i);
+    if (g === 'drop'){ for (const k in G) if (k === p.id || G[k].i === i) delete G[k]; changed = true; return; }   // 回転・トリミングしたページは消す
+    if (!g || (!g.h.length && !g.v.length)) return;
+    if (!G[p.id]){ for (const k in G) if (G[k] === g) delete G[k]; G[p.id] = g; changed = true; }
+    const el = pageEl(p.id); if (!el) return;
+    const [W, H] = vis(p), box = document.createElement('div'); box.className = 'pcx-gds';
+    g.h.forEach((y, k) => { const d = document.createElement('div'); d.className = 'pcx-gl gh'; d.style.top = (y / H * 100) + '%'; d.dataset.k = k; box.appendChild(d); });
+    g.v.forEach((x, k) => { const d = document.createElement('div'); d.className = 'pcx-gl gv'; d.style.left = (x / W * 100) + '%'; d.dataset.k = k; box.appendChild(d); });
+    box.addEventListener('pointerdown', e => { const d = e.target.closest('.pcx-gl'); if (d) guideDrag(e, d.classList.contains('gh') ? 'h' : 'v', {pid:p.id, k:+d.dataset.k, el:d}); });
+    el.appendChild(box);
+  });
+  if (changed) gSave(G);
+}
+// 定規から引き出す（from=null）・置いたガイドをつまむ。定規の上（または外）で離すと消える
+function guideDrag(e, dir, from){
+  if (e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  const vr = viewer.getBoundingClientRect(), tmp = document.createElement('div'); tmp.className = 'pcx-gtmp';
+  if (from) from.el.style.visibility = 'hidden';
+  const place = ev => { if (dir === 'h') Object.assign(tmp.style, {left:vr.left + 'px', width:viewer.clientWidth + 'px', top:ev.clientY + 'px', height:'1px'});
+    else Object.assign(tmp.style, {top:vr.top + 'px', height:viewer.clientHeight + 'px', left:ev.clientX + 'px', width:'1px'}); };
+  place(e); document.body.appendChild(tmp);
+  const mv = ev => place(ev);
+  const up = ev => {
+    removeEventListener('pointermove', mv, true); removeEventListener('pointerup', up, true); tmp.remove();
+    const G = gLoad();
+    if (from){ const g = G[from.pid]; if (g) g[dir].splice(from.k, 1); }
+    const onRuler = dir === 'h' ? ev.clientY < vr.top + RW : ev.clientX < vr.left + RW;
+    const pel = !onRuler && document.elementsFromPoint(ev.clientX, ev.clientY).find(x => x.classList?.contains('page'));
+    const p = pel && pageById(pel.dataset.pid);
+    if (p){
+      const r = pel.getBoundingClientRect(), [W, H] = vis(p), i = S.pages.indexOf(p);
+      const g = G[p.id] || (G[p.id] = {i, rot:p.rot || 0, pw:W, ph:H, v:[], h:[]});
+      g.i = i;
+      if (dir === 'h') g.h.push(+((ev.clientY - r.top) / r.height * H).toFixed(2)); else g.v.push(+((ev.clientX - r.left) / r.width * W).toFixed(2));
+    }
+    for (const k in G) if (!G[k].h.length && !G[k].v.length) delete G[k];
+    gSave(G); guidesAll();
+  };
+  addEventListener('pointermove', mv, true); addEventListener('pointerup', up, true);
+}
+
+// ページを作り直したとき（開く・回転・トリミング・拡大で作り直し）に、方眼・ガイドを付け直す。拡大は % と viewBox で合うので何もしない
+{ const rp0 = window.renderPages;
+  window.renderPages = function(){ const r = rp0.apply(this, arguments); if (RG.grid) gridAll(); if (RG.ruler){ guidesAll(); rulerSoon(); } return r; };
+  const zp0 = window.zoomPages;
+  window.zoomPages = function(){ const r = zp0.apply(this, arguments); rulerSoon(); return r; }; }
+PCX.ruler = setRuler; PCX.grid = setGrid; PCX.guides = () => gLoad(); PCX.rulerState = () => ({ruler:RG.ruler, grid:RG.grid, raf:RG.raf});
+RG.bR = PCX.menu('定規', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8h18v8H3z"/><path d="M7 8v3M11 8v4M15 8v3M19 8v4"/></svg>', () => setRuler(!RG.ruler), '定規（mm、見ているページの左上が 0）を出す・消す。定規から引き出すとガイド');
+RG.bG = PCX.menu('方眼', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16M15 4v16"/></svg>', () => setGrid(!RG.grid), '10mm の方眼（細線 5mm）を出す・消す（画面だけ）');
+try { if (localStorage.getItem('pcx.ruler')) setRuler(true); if (localStorage.getItem('pcx.grid')) setGrid(true); } catch(e){}
 
 
 buildGroup();
